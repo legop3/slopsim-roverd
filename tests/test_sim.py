@@ -5,13 +5,16 @@ from sim import World, house
 class Tests(unittest.TestCase):
     def test_shared_world(self):
         w=World(house())
-        a=Rover(dict(name="a"),[-2,0,0]); b=Rover(dict(name="b"),[-1,0,0])
+        a=Rover(dict(name="a",width=320,height=180),[-2,0,0]); b=Rover(dict(name="b"),[-1,0,0])
         w.add(a); w.add(b)
         a.command(dict(type="drive",driveDirect=dict(left=300,right=300)))
         for _ in range(300): w.step()
         self.assertGreater(a.x,-2)
         self.assertLess(a.x,b.x)
-        self.assertEqual(w.frame(a).shape,(360,640,3))
+        self.assertEqual(len(a.proximity),6)
+        self.assertEqual(len(a.cliffs),4)
+        self.assertGreater(a.enc_left,0)
+        self.assertEqual(w.frame(a).shape,(180,320,3))
     def test_protocol(self):
         r=Rover(dict(name="test"))
         self.assertEqual(r.hello()["type"],"hello")

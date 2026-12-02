@@ -8,7 +8,7 @@ log=logging.getLogger("slopsim")
 DATA=pathlib.Path(os.getenv("DATA_DIR","data"))
 DATA.mkdir(parents=True,exist_ok=True)
 PATH=DATA/"simulation.json"
-DEFAULT=dict(name="virtual-rover",description="SlopSim virtual rover",server="localhost",private=False,color="#4386c6",maxSpeed=300,width=640,height=360,fps=15,fov=70,rtspPort=8554,enabled=True)
+DEFAULT=dict(name="virtual-rover",description="SlopSim virtual rover",server="localhost",private=False,color="#4386c6",maxSpeed=300,width=1280,height=720,fps=30,fov=70,rtspPort=8554,enabled=True)
 def number(v,a,b):
     if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not a<=v<=b: raise ValueError("Invalid number")
     return v
@@ -17,7 +17,7 @@ def validate(cfg):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",c["name"]): raise ValueError("Invalid rover name")
     if not re.fullmatch(r"[A-Za-z0-9.:-]{1,253}",c["server"]): raise ValueError("Server must be a hostname or IPv4 address")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}",c["color"]): raise ValueError("Invalid color")
-    for k,a,b in [("maxSpeed",1,500),("width",160,1280),("height",120,720),("fps",1,30),("rtspPort",1,65535)]:
+    for k,a,b in [("maxSpeed",1,500),("width",160,1920),("height",120,1080),("fps",1,60),("rtspPort",1,65535)]:
         if type(c[k]) is not int: raise ValueError(k+" must be integer")
         number(c[k],a,b)
     if c["width"]%2 or c["height"]%2: raise ValueError("Video dimensions must be even")
@@ -35,6 +35,7 @@ def layout_validate(l):
         for k in ("x","y","z"): number(o[k],-20,20)
         for k in ("w","d","h"): number(o[k],.01,40)
         color(o["color"])
+        number(o.get("mass",0),0,100)
     for d in l["docks"]:
         for k in ("x","y"): number(d[k],-19,19)
         number(d["yaw"],-100,100)
@@ -48,6 +49,9 @@ class Rover:
         self.bump=self.light=self.docked=self.assist=self.seeking=False
         self.tilt=0; self.battery=100.; self.connected=False; self.media="stopped"
         self.undock=None; self.results=[]; self.last_tts=""; self.task=None; self.video_task=None
+        self.proximity={}; self.cliffs={}; self.bump_left=self.bump_right=False
+        self.enc_left=self.enc_right=self.distance=self.angle=0.
+        self.latest_frame=None; self.actual_fps=0.; self.render_ms=0.
         self.speaker=dict(volume=50,sync1=False,sync2=False)
     def stop(self): self.left=self.right=0
     def control(self,docks):
@@ -77,7 +81,7 @@ class Rover:
         phase="undocking" if self.undock else "charging" if self.docked and self.battery<100 else "docked" if self.docked else "assisting" if self.assist else "seeking" if self.seeking else "idle"
         return dict(type="roverState",state=dict(drivingMode=not(self.docked or self.seeking),dockAssist=self.assist,docking=self.seeking,docked=self.docked,battery=dict(percent=round(self.battery),charging=self.docked and self.battery<100,low=self.battery<=10,critical=self.battery<=2,needsCharge=self.battery<=10),headlightOn=self.light,laserOn=None,dockingStatus=dict(phase=phase,movementLocked=bool(self.docked or self.undock or self.seeking),cameraLocked=bool(self.assist),error=None)))
     def sensors(self):
-        return dict(type="sensor",ts=int(time.time()*1000),sensors=dict(bumpsAndWheelDrops=dict(bumpLeft=self.bump,bumpRight=self.bump,wheelDropLeft=False,wheelDropRight=False),cliffLeft=False,cliffRight=False,cliffFrontLeft=False,cliffFrontRight=False,voltageMv=round(11500+self.battery*25),currentMa=500 if self.docked and self.battery<100 else -150,batteryChargeMah=round(self.battery*30),batteryCapacityMah=3000,chargingSources=dict(homeBase=self.docked,internalCharger=False,raw=2 if self.docked else 0),wheelSpeedsMmPerSecond=dict(left=round(self.speed-self.turn),right=round(self.speed+self.turn),center=round(self.speed))))
+        return dict(type="sensor",ts=int(time.time()*1000),sensors=dict(bumpsAndWheelDrops=dict(bumpLeft=self.bump_left,bumpRight=self.bump_right,wheelDropLeft=False,wheelDropRight=False),**{"cliff"+k:v for k,v in self.cliffs.items()},lightBumper={k:v>500 for k,v in self.proximity.items()},**{"lightBump"+k[0].upper()+k[1:]+"Signal":v for k,v in self.proximity.items()},encoderCountsLeft=(round(self.enc_left)+32768)%65536-32768,encoderCountsRight=(round(self.enc_right)+32768)%65536-32768,requestedLeftVelocity=round(self.left),requestedRightVelocity=round(self.right),voltageMv=round(11500+self.battery*25),currentMa=500 if self.docked and self.battery<100 else -150,batteryChargeMah=round(self.battery*30),batteryCapacityMah=3000,chargingSources=dict(homeBase=self.docked,internalCharger=False,raw=2 if self.docked else 0),wheelSpeedsMmPerSecond=dict(left=round(self.speed-self.turn),right=round(self.speed+self.turn),center=round(self.speed))))
     def command(self,m):
         t=m["type"]
         if self.undock: raise ValueError("Undock in progress")
@@ -108,7 +112,7 @@ class Rover:
         elif t=="tts": self.last_tts=m["tts"]["text"]
         else: raise ValueError("Unsupported command: "+t)
     def public(self):
-        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts)
+        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
 
 class Simulation:
     def __init__(self):
@@ -116,7 +120,7 @@ class Simulation:
         self.world=World(layout_validate(saved.get("layout",house())))
         for item in saved.get("rovers",[]):
             r=Rover(item["config"],item["pose"]); r.battery=item.get("battery",100); self.world.add(r)
-        self.session=None; self.tasks=[]
+        self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0
     def save(self):
         doc=dict(layout=self.world.layout,rovers=[dict(config=r.cfg,pose=[r.x,r.y,r.yaw],battery=r.battery) for r in self.world.robots.values()])
         tmp=PATH.with_suffix(".tmp"); tmp.write_text(json.dumps(doc,indent=2)); tmp.replace(PATH)
@@ -185,14 +189,18 @@ class Simulation:
                 while proc.returncode is None:
                     start=time.monotonic()
                     frame=self.world.frame(r)
+                    r.latest_frame=frame
+                    r.render_ms=(time.monotonic()-start)*1000
                     proc.stdin.write(frame.tobytes())
                     await asyncio.wait_for(proc.stdin.drain(),3)
                     r.media="streaming"
-                    await asyncio.sleep(max(0,1/c["fps"]-(time.monotonic()-start)))
+                    await asyncio.sleep(max(.001,1/c["fps"]-(time.monotonic()-start)))
+                    rate=1/max(.001,time.monotonic()-start)
+                    r.actual_fps=rate if not r.actual_fps else .9*r.actual_fps+.1*rate
             except asyncio.CancelledError: raise
             except Exception as e: log.info("%s video: %s",c["name"],e)
             finally:
-                r.media="retrying"
+                r.media="retrying"; r.actual_fps=0
                 if proc and proc.returncode is None:
                     proc.kill(); await proc.wait()
             await asyncio.sleep(3)
@@ -207,7 +215,7 @@ def make_app():
     @routes.get("/health")
     async def health(req): return web.json_response(dict(ok=True))
     @routes.get("/api/state")
-    async def state(req): return web.json_response(dict(layout=sim.world.layout,rovers=[r.public() for r in sim.world.robots.values()]))
+    async def state(req): return web.json_response(dict(renderer=sim.world.renderer_name,layout=sim.world.layout,rovers=[r.public() for r in sim.world.robots.values()]))
     @routes.post("/api/rovers")
     async def add(req):
         try:
@@ -239,6 +247,8 @@ def make_app():
         if not r: raise web.HTTPNotFound()
         await sim.stop_rover(r); sim.world.remove(r.cfg["name"]); sim.save()
         return web.json_response(dict(ok=True))
+    @routes.get("/api/world/default")
+    async def default_world(req): return web.json_response(house())
     @routes.put("/api/world")
     async def world(req):
         try:
@@ -250,8 +260,12 @@ def make_app():
         # Portable uncompressed BMP, no image library needed.
         import struct
         name=req.match_info["name"]
-        if name=="overview": a=sim.world.render([10,-12,14],[0,0,0],[0,0,1],960,540,55)
-        elif name in sim.world.robots: a=sim.world.frame(sim.world.robots[name])
+        if name=="overview":
+            if sim.overview is None or time.monotonic()-sim.overview_time>2:
+                sim.overview=sim.world.render([10,-12,14],[0,0,0],[0,0,1],640,360,55); sim.overview_time=time.monotonic()
+            a=sim.overview
+        elif name in sim.world.robots:
+            r=sim.world.robots[name]; a=r.latest_frame if r.latest_frame is not None else sim.world.frame(r)
         else: raise web.HTTPNotFound()
         h,w,_=a.shape; stride=(w*3+3)&~3
         pixels=b"".join(row[:,::-1].tobytes()+b"\0"*(stride-w*3) for row in a[::-1])

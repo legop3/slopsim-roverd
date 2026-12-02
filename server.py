@@ -12,7 +12,7 @@ log=logging.getLogger("slopsim")
 DATA=pathlib.Path(os.getenv("DATA_DIR","data"))
 DATA.mkdir(parents=True,exist_ok=True)
 PATH=DATA/"simulation.json"
-DEFAULT=dict(name="virtual-rover",description="SlopSim virtual rover",server="localhost",private=False,color="#4386c6",maxSpeed=300,width=1280,height=720,fps=30,fov=70,rtspPort=8554,enabled=True,physicalWheels=False,encoder='software',bitrate=2500,speakerEnabled=False,microphoneEnabled=False)
+DEFAULT=dict(name="virtual-rover",description="SlopSim virtual rover",server="localhost",private=False,color="#4386c6",maxSpeed=300,width=1280,height=720,fps=30,fov=70,rtspPort=8554,enabled=True,encoder='software',bitrate=2500,speakerEnabled=False,microphoneEnabled=False)
 def number(v,a,b):
     if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not a<=v<=b: raise ValueError("Invalid number")
     return v
@@ -29,7 +29,7 @@ def validate(cfg):
     if c["encoder"] not in ("software","vaapi","nvenc"): raise ValueError("Invalid encoder")
     if type(c["bitrate"]) is not int: raise ValueError("Bitrate must be integer")
     number(c["bitrate"],250,20000)
-    for k in ("private","enabled","physicalWheels","speakerEnabled","microphoneEnabled"):
+    for k in ("private","enabled","speakerEnabled","microphoneEnabled"):
         if type(c[k]) is not bool: raise ValueError(k+" must be boolean")
     if not isinstance(c["description"],str) or len(c["description"])>256: raise ValueError("Invalid description")
     return {k:c[k] for k in DEFAULT}
@@ -69,7 +69,7 @@ class Rover:
         self.brushes=dict(main=0,side=0,vacuum=0); self.buttons={k:False for k in ("clean","spot","dock","minute","hour","day","schedule","clock")}
         self.laser=False; self.song_number=0; self.song_until=0; self.dirt=0; self.virtual_wall=False
     def stop(self): self.left=self.right=0
-    def control(self,docks):
+    def control(self,docks,dt=1/60):
         nearest=min(docks,key=lambda d:math.hypot(self.x-d["x"],self.y-d["y"]),default=None)
         dist=math.hypot(self.x-nearest["x"],self.y-nearest["y"]) if nearest else 999
         if self.undock:
@@ -93,7 +93,7 @@ class Rover:
                 self.left=v-turn; self.right=v+turn
         # Integrate the same current reported in telemetry (3000 mAh pack).
         amps_ma=500 if self.docked and self.battery<100 else 0 if self.docked else -150-sum(getattr(self,"wheel_current",(0,0)))
-        self.battery=clamp(self.battery+amps_ma/3000*100/3600/60,0,100)
+        self.battery=clamp(self.battery+amps_ma/3000*100/3600*dt,0,100)
         if self.battery<=0 and not self.docked: self.stop(); self.seeking=False
     def hello(self):
         c=self.cfg; base=f'rtsp://{c["server"]}:{c["rtspPort"]}/{c["name"]}'
@@ -161,7 +161,7 @@ class Rover:
 class Simulation:
     def __init__(self):
         saved=json.loads(PATH.read_text()) if PATH.exists() else {}
-        self.world=World(layout_validate(saved.get("layout",house())),rendering=False)
+        self.world=World(layout_validate(saved.get("layout",house())))
         for item in saved.get("rovers",[]):
             r=Rover(item["config"],item["pose"]); r.battery=item.get("battery",100); r.speaker.update(item.get("speaker",{})); self.world.add(r)
         self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0; self.paused=False; self.speed_factor=1; self.revision=0; self.renderer=Renderer(); self.render_lock=asyncio.Lock(); self.render_backend='Starting renderer'
@@ -193,22 +193,32 @@ class Simulation:
     async def frame(self,name):
         # Only one pending render is submitted; snapshot after acquiring the lock.
         async with self.render_lock:
-            snapshot=(self.revision,self.world.layout,self.world.poses(),{n:dict(config=r.cfg,x=r.x,y=r.y,z=r.z,yaw=r.yaw,orientation=r.orientation,tilt=r.tilt,light=r.light,laser=r.laser,laserHit=getattr(r,'laser_hit',None)) for n,r in self.world.robots.items()})
             try:
-                frame=await self.renderer.frame(*snapshot,name)
+                frame=await self.renderer.request(self.world.generation,self.world.layout,self.world.request(),name,self.paused,self.speed_factor)
             except Exception as exc:
                 self.render_backend='Godot error: '+str(exc)
                 log.exception('Camera renderer failed')
                 raise
-            self.render_backend='Godot 4 / OpenGL'
+            self.render_backend='Godot 4'
             return frame
     async def physics(self):
-        last=time.monotonic(); accumulator=0; saved=last
+        last=time.monotonic(); saved=last
         while True:
-            now=time.monotonic(); accumulator+=min(.2,now-last)*self.speed_factor if not self.paused else 0; last=now
-            while accumulator>=1/60 and not self.paused: self.world.step(); accumulator-=1/60
-            if now-saved>10: self.save(); saved=now
-            await asyncio.sleep(.005)
+            try:
+                async with self.render_lock:
+                    now=time.monotonic(); dt=min(.2,now-last); last=now
+                    if not self.paused:self.world.control(dt*self.speed_factor)
+                    state=await self.renderer.request(self.world.generation,self.world.layout,self.world.request(),"state",self.paused,self.speed_factor)
+                    self.world.update(state)
+                    self.render_backend="Godot 4"
+                if now-saved>10:self.save(); saved=now
+            except asyncio.CancelledError:raise
+            except Exception as exc:
+                self.render_backend="Godot error: "+str(exc)
+                log.exception("Godot world unavailable")
+                for r in self.world.robots.values():r.stop()
+                await asyncio.sleep(1)
+            await asyncio.sleep(.025)
     async def connection(self,r):
         url=f'ws://{r.cfg["server"]}:65037/rover'
         while True:
@@ -391,12 +401,11 @@ def make_app():
             if i<0: raise ValueError("Invalid object")
             o=sim.world.layout["objects"][i]
             if o.get("asset")!="door": raise ValueError("Object is not a door")
-            from sim import p
             # Pivot about the left edge, maintaining the hinge position.
             a=o.get("yaw",0); delta=-math.pi/2 if o.get("open",False) else math.pi/2
             hx=o["x"]-.425*math.cos(a); hy=o["y"]-.425*math.sin(a)
             a+=delta; o.update(x=hx+.425*math.cos(a),y=hy+.425*math.sin(a),yaw=a,open=not o.get("open",False))
-            p.resetBasePositionAndOrientation(sim.world.object_bodies[i],[o["x"],o["y"],o["z"]],p.getQuaternionFromEuler([0,0,a]),physicsClientId=sim.world.client)
+            sim.world.build()
             sim.revision+=1; sim.save()
             return web.json_response(o)
         except (ValueError,IndexError) as e: raise web.HTTPBadRequest(text=str(e))
@@ -413,9 +422,7 @@ def make_app():
         r=sim.world.robots.get(req.match_info["name"])
         if not r: raise web.HTTPNotFound()
         r.stop(); r.assist=r.seeking=False; r.undock=None; r.battery=100
-        from sim import p
-        p.resetBasePositionAndOrientation(r.body,[r.x,r.y,.085 if r.cfg.get("physicalWheels") else .08],p.getQuaternionFromEuler([0,0,r.yaw]),physicsClientId=sim.world.client)
-        p.resetBaseVelocity(r.body,[0,0,0],[0,0,0],physicsClientId=sim.world.client)
+        sim.world.reset(r)
         sim.save()
         return web.json_response(dict(ok=True))
     @routes.get("/api/view/{name}")

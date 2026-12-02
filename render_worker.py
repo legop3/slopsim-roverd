@@ -52,21 +52,22 @@ class Renderer:
                 return
             except OSError: await asyncio.sleep(.2)
         raise RuntimeError("Godot startup timeout")
-    async def frame(self,revision,layout,poses,rovers,name):
+    async def request(self,revision,layout,rovers,name,paused=False,speed=1):
         try:
             await self.connect()
-            request=dict(revision=revision,poses=poses,rovers=rovers,name=name)
-            if self.revision!=revision:
-                request.update(layout=layout,catalog=CAT)
+            request=dict(revision=revision,rovers=rovers,name=name,paused=paused,speed=speed)
+            if self.revision!=revision: request.update(layout=layout,catalog=CAT)
             data=json.dumps(request,separators=(",",":"),allow_nan=False).encode()
             self.writer.write(struct.pack(">I",len(data))+data)
             await asyncio.wait_for(self.writer.drain(),5)
             size=struct.unpack(">I",await asyncio.wait_for(self.reader.readexactly(4),15))[0]
-            w,h=(640,360) if name=="overview" else (rovers[name]["config"]["width"],rovers[name]["config"]["height"])
-            if size!=w*h*3: raise RuntimeError(f"Unexpected Godot frame size {size}, expected {w*h*3}")
-            pixels=await asyncio.wait_for(self.reader.readexactly(size),10)
+            if not 0<size<=16777216: raise RuntimeError("Invalid Godot response size")
+            data=await asyncio.wait_for(self.reader.readexactly(size),10)
             self.revision=revision
-            return np.frombuffer(pixels,dtype=np.uint8).reshape(h,w,3)
+            if name=="state": return json.loads(data)
+            w,h=(640,360) if name=="overview" else (rovers[name]["config"]["width"],rovers[name]["config"]["height"])
+            if size!=w*h*3: raise RuntimeError("Invalid Godot frame size")
+            return np.frombuffer(data,dtype=np.uint8).reshape(h,w,3)
         except BaseException:
             await self.close()
             raise

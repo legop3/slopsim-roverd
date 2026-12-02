@@ -13,7 +13,7 @@ log=logging.getLogger("slopsim")
 DATA=pathlib.Path(os.getenv("DATA_DIR","data"))
 DATA.mkdir(parents=True,exist_ok=True)
 PATH=DATA/"simulation.json"
-DEFAULT=dict(name="virtual-rover",description="SlopSim virtual rover",server="localhost",private=False,color="#4386c6",maxSpeed=300,width=1280,height=720,fps=30,fov=70,rtspPort=8554,enabled=True)
+DEFAULT=dict(name="virtual-rover",description="SlopSim virtual rover",server="localhost",private=False,color="#4386c6",maxSpeed=300,width=1280,height=720,fps=30,fov=70,rtspPort=8554,enabled=True,physicalWheels=False,encoder='software',bitrate=2500)
 def number(v,a,b):
     if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not a<=v<=b: raise ValueError("Invalid number")
     return v
@@ -27,7 +27,10 @@ def validate(cfg):
         number(c[k],a,b)
     if c["width"]%2 or c["height"]%2: raise ValueError("Video dimensions must be even")
     number(c["fov"],35,110)
-    for k in ("private","enabled"):
+    if c["encoder"] not in ("software","vaapi","nvenc"): raise ValueError("Invalid encoder")
+    if type(c["bitrate"]) is not int: raise ValueError("Bitrate must be integer")
+    number(c["bitrate"],250,20000)
+    for k in ("private","enabled","physicalWheels"):
         if type(c[k]) is not bool: raise ValueError(k+" must be boolean")
     if not isinstance(c["description"],str) or len(c["description"])>256: raise ValueError("Invalid description")
     return {k:c[k] for k in DEFAULT}
@@ -63,6 +66,8 @@ class Rover:
         self.enc_left=self.enc_right=self.distance=self.angle=0.
         self.latest_frame=None; self.actual_fps=0.; self.render_ms=0.
         self.speaker=dict(volume=50,sync1=False,sync2=False)
+        self.brushes=dict(main=0,side=0,vacuum=0); self.buttons={k:False for k in ("clean","spot","dock","minute","hour","day","schedule","clock")}
+        self.laser=False; self.song_number=0; self.song_until=0; self.dirt=0; self.virtual_wall=False
     def stop(self): self.left=self.right=0
     def control(self,docks):
         nearest=min(docks,key=lambda d:math.hypot(self.x-d["x"],self.y-d["y"]),default=None)
@@ -73,7 +78,7 @@ class Rover:
                 self.stop(); self.undock=None; self.docked=False
                 self.results.append(dict(type="commandResult",id=cid,status="ok"))
         elif dist<.14:
-            self.docked=True; self.assist=self.seeking=False; self.stop(); self.tilt=0
+            self.docked=True; self.assist=self.seeking=False; self.stop(); self.tilt=0; self.brushes=dict(main=0,side=0,vacuum=0)
         else:
             self.docked=False
             if self.seeking and nearest:
@@ -92,10 +97,10 @@ class Rover:
         if self.battery<=0 and not self.docked: self.stop(); self.seeking=False
     def hello(self):
         c=self.cfg; base=f'rtsp://{c["server"]}:{c["rtspPort"]}/{c["name"]}'
-        return dict(type="hello",name=c["name"],description=c["description"],color=c["color"],maxWheelSpeed=c["maxSpeed"],private=dict(enabled=c["private"]),headlight=dict(enabled=True,initialOn=self.light),cameraServo=dict(enabled=True,minAngle=-45,maxAngle=45,homeAngle=0,nudgeDegrees=5,allowRawPulse=False),media=dict(rtspPort=c["rtspPort"],video=dict(enabled=True,profile="slopsim",publishUrl=base),audioCapture=dict(enabled=False),audioPlayback=dict(enabled=False)))
+        return dict(type="hello",name=c["name"],description=c["description"],color=c["color"],maxWheelSpeed=c["maxSpeed"],private=dict(enabled=c["private"]),headlight=dict(enabled=True,initialOn=self.light),laser=dict(enabled=True,initialOn=self.laser),speaker=self.speaker,cameraServo=dict(enabled=True,minAngle=-45,maxAngle=45,homeAngle=0,nudgeDegrees=5,allowRawPulse=False),media=dict(rtspPort=c["rtspPort"],video=dict(enabled=True,profile="slopsim",publishUrl=base),audioCapture=dict(enabled=False),audioPlayback=dict(enabled=False)))
     def state(self):
         phase="undocking" if self.undock else "charging" if self.docked and self.battery<100 else "docked" if self.docked else "assisting" if self.assist else "seeking" if self.seeking else "idle"
-        return dict(type="roverState",state=dict(drivingMode=not(self.docked or self.seeking),dockAssist=self.assist,docking=self.seeking,docked=self.docked,battery=dict(percent=round(self.battery),charging=self.docked and self.battery<100,low=self.battery<=10,critical=self.battery<=2,needsCharge=self.battery<=10),headlightOn=self.light,laserOn=None,dockingStatus=dict(phase=phase,movementLocked=bool(self.docked or self.undock or self.seeking),cameraLocked=bool(self.assist),error=None)))
+        return dict(type="roverState",state=dict(drivingMode=not(self.docked or self.seeking),dockAssist=self.assist,docking=self.seeking,docked=self.docked,battery=dict(percent=round(self.battery),charging=self.docked and self.battery<100,low=self.battery<=10,critical=self.battery<=2,needsCharge=self.battery<=10),headlightOn=self.light,laserOn=self.laser,speaker=self.speaker,dockingStatus=dict(phase=phase,movementLocked=bool(self.docked or self.undock or self.seeking),cameraLocked=bool(self.assist),error=None)))
     def sensors(self):
         return dict(type="sensor",ts=int(time.time()*1000),sensors=snapshot(self,consume=True))
     def command(self,m):
@@ -125,20 +130,43 @@ class Rover:
                 self.left=self.right=-clamp(m.get("speed",self.cfg["maxSpeed"]),1,self.cfg["maxSpeed"])
                 self.undock=(time.monotonic()+3,m["id"])
             else: self.results.append(dict(type="commandResult",id=m["id"],status="ok"))
+        elif t=="laser":
+            action=m["laser"]["action"]
+            if action not in ("on","off","toggle"): raise ValueError("Invalid action")
+            self.laser=not self.laser if action=="toggle" else action=="on"
+        elif t=="speaker":
+            val=m["speaker"]; new=dict(self.speaker)
+            for k in ("sync1","sync2"):
+                if k in val:
+                    if type(val[k]) is not bool: raise ValueError("Invalid speaker flag")
+                    new[k]=val[k]
+            if "volume" in val:
+                if type(val["volume"]) is not int: raise ValueError("Invalid volume")
+                new["volume"]=int(number(val["volume"],0,100))
+            self.speaker=new
+        elif t=="motors":
+            if self.docked: raise ValueError("Docked")
+            pwm=m["motorPwm"]
+            self.brushes={k:int(number(pwm[k],0 if k=="vacuum" else -127,127)) for k in ("main","side","vacuum")}
+        elif t=="song":
+            song=m["song"]; notes=song["notes"]
+            if not 1<=len(notes)<=16: raise ValueError("Invalid note count")
+            self.song_number=int(number(song.get("slot",0),0,4))
+            self.song_until=time.monotonic()+sum(number(n["duration"],1,255) for n in notes)/64
         elif t=="tts": self.last_tts=m["tts"]["text"]
         else: raise ValueError("Unsupported command: "+t)
     def public(self):
-        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,z=getattr(self,"z",.08),orientation=getattr(self,"orientation",[0,0,0,1]),sensors=snapshot(self),navPath=getattr(self,"nav_path",[]),actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
+        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,laser=self.laser,z=getattr(self,"z",.08),orientation=getattr(self,"orientation",[0,0,0,1]),sensors=snapshot(self),navPath=getattr(self,"nav_path",[]),actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
 
 class Simulation:
     def __init__(self):
         saved=json.loads(PATH.read_text()) if PATH.exists() else {}
         self.world=World(layout_validate(saved.get("layout",house())),rendering=False)
         for item in saved.get("rovers",[]):
-            r=Rover(item["config"],item["pose"]); r.battery=item.get("battery",100); self.world.add(r)
+            r=Rover(item["config"],item["pose"]); r.battery=item.get("battery",100); r.speaker.update(item.get("speaker",{})); self.world.add(r)
         self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0; self.paused=False; self.speed_factor=1; self.revision=0; self.render_pool=None; self.render_lock=asyncio.Lock(); self.render_backend='Starting renderer'
     def save(self):
-        doc=dict(layout=self.world.layout,rovers=[dict(config=r.cfg,pose=[r.x,r.y,r.yaw],battery=r.battery) for r in self.world.robots.values()])
+        doc=dict(layout=self.world.layout,rovers=[dict(config=r.cfg,pose=[r.x,r.y,r.yaw],battery=r.battery,speaker=r.speaker) for r in self.world.robots.values()])
         tmp=PATH.with_suffix(".tmp"); tmp.write_text(json.dumps(doc,indent=2)); tmp.replace(PATH)
     async def start(self,app):
         self.session=ClientSession()
@@ -210,7 +238,7 @@ class Simulation:
             proc=None
             try:
                 r.media="connecting"
-                proc=await asyncio.create_subprocess_exec("ffmpeg","-nostdin","-hide_banner","-loglevel","error","-f","rawvideo","-pix_fmt","rgb24","-s",f'{c["width"]}x{c["height"]}',"-r",str(c["fps"]),"-i","pipe:0","-an","-c:v","libx264","-threads","2","-preset","ultrafast","-tune","zerolatency","-pix_fmt","yuv420p","-g",str(c["fps"]),"-f","rtsp","-rtsp_transport","tcp",url,stdin=asyncio.subprocess.PIPE)
+                proc=await asyncio.create_subprocess_exec("ffmpeg","-nostdin","-hide_banner","-loglevel","error","-f","rawvideo","-pix_fmt","rgb24","-s",f'{c["width"]}x{c["height"]}',"-r",str(c["fps"]),"-i","pipe:0","-an",*encoder_args(c),"-g",str(c["fps"]),"-f","rtsp","-rtsp_transport","tcp",url,stdin=asyncio.subprocess.PIPE)
                 while proc.returncode is None:
                     start=time.monotonic()
                     frame=await self.frame(c['name'])
@@ -230,6 +258,14 @@ class Simulation:
                     proc.kill(); await proc.wait()
             await asyncio.sleep(3)
 
+def encoder_args(c):
+    bitrate=str(c["bitrate"])+"k"
+    if c["encoder"]=="vaapi":
+        return ["-vaapi_device",os.getenv("VAAPI_DEVICE","/dev/dri/renderD128"),"-vf","format=nv12,hwupload","-c:v","h264_vaapi","-bf","0","-b:v",bitrate]
+    if c["encoder"]=="nvenc":
+        return ["-c:v","h264_nvenc","-preset","p1","-tune","ull","-bf","0","-pix_fmt","yuv420p","-b:v",bitrate]
+    return ["-c:v","libx264","-threads","2","-preset","ultrafast","-tune","zerolatency","-pix_fmt","yuv420p","-b:v",bitrate,"-maxrate",bitrate,"-bufsize",bitrate]
+
 def make_app():
     sim=Simulation()
     app=web.Application(client_max_size=1024*1024)
@@ -241,6 +277,34 @@ def make_app():
     async def backup(req):
         sim.save()
         return web.FileResponse(PATH,headers={"Content-Disposition":"attachment; filename=slopsim-backup.json"})
+    @routes.post("/api/restore")
+    async def restore(req):
+        try:
+            data=await req.json(); layout=layout_validate(data["layout"])
+            new=[]
+            if len(data["rovers"])>32: raise ValueError("Too many rovers")
+            for item in data["rovers"]:
+                pose=item["pose"]
+                if len(pose)!=3: raise ValueError("Invalid pose")
+                for x in pose: number(x,-20,20)
+                r=Rover(item["config"],pose); r.battery=number(item.get("battery",100),0,100)
+                if any(a.cfg["name"]==r.cfg["name"] for a in new): raise ValueError("Duplicate rover name")
+                new.append(r)
+            for r in list(sim.world.robots.values()):
+                await sim.stop_rover(r); sim.world.remove(r.cfg["name"])
+            sim.world.layout=layout; sim.world.build(); sim.revision+=1
+            for r in new: sim.world.add(r); sim.start_rover(r)
+            sim.save()
+            return web.json_response(dict(ok=True))
+        except (KeyError,ValueError,TypeError) as e: raise web.HTTPBadRequest(text=str(e))
+    @routes.post("/api/rovers/{name}/button")
+    async def rover_button(req):
+        r=sim.world.robots.get(req.match_info["name"])
+        if r is None: raise web.HTTPNotFound()
+        d=await req.json(); key=d.get("button")
+        if key not in r.buttons or type(d.get("pressed")) is not bool: raise web.HTTPBadRequest()
+        r.buttons[key]=d["pressed"]
+        return web.json_response(dict(ok=True))
     @routes.get("/health")
     async def health(req): return web.json_response(dict(ok=True))
     @routes.get("/api/state")

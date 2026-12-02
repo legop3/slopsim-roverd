@@ -43,6 +43,8 @@ for i,c in enumerate(("#eee4cc","#a6b6c5","#9eae94","#d3a5a0","#775d4c","#555c69
     asset("storage-bin-"+str(i+1),"Props",.7,[part(0,0,.14,.42,.32,.28,c),part(0,0,.29,.44,.34,.025,"#555b61")])
     asset("floor-tile-"+str(i+1),"Architecture",0,[part(0,0,.006,1,1,.012,c)])
     asset("bollard-"+str(i+1),"Outdoor",0,[part(0,0,.35,.12,.12,.7,c,"cylinder"),part(0,0,.7,.13,.13,.04,"#eee7b3","cylinder")])
+asset("virtual-wall","Robotics",0,[part(0,0,.09,.09,.09,.18,"#39424c")])
+asset("dirt-patch","Robotics",0,[part(0,0,.002,.75,.75,.004,"#8b765e")])
 def instance(id,x,y,yaw=0,mass=None):
     a=CAT[id]; parts=a["parts"]
     return dict(asset=id,name=id,x=x,y=y,z=0,w=max(abs(p["x"])*2+p["w"] for p in parts),d=max(abs(p["y"])*2+p["d"] for p in parts),h=max(p["z"]+p["h"]/2 for p in parts),yaw=yaw,color=parts[0]["color"],mass=a["mass"] if mass is None else mass)

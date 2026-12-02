@@ -1,5 +1,5 @@
 """MRR direct JSON sensor model. Reserved and unsupported hardware fields are omitted."""
-import math
+import math,time
 from copy import deepcopy
 def wrap(v): return (round(v)+32768)%65536-32768
 def snapshot(r,consume=False):
@@ -25,9 +25,12 @@ def snapshot(r,consume=False):
         chargingState=dict(code=code,label={0:"not charging",2:"full charging",4:"waiting"}[code]),
         oiMode=dict(code=mode,label={1:"off",2:"passive",4:"full"}[mode]),
         wheelLeftCurrentMa=round(current[0]),wheelRightCurrentMa=round(current[1]),
-        wheelOvercurrents=dict(leftWheel=current[0]>=850,rightWheel=current[1]>=850),
+        wheelOvercurrents=dict(leftWheel=current[0]>=850,rightWheel=current[1]>=850,mainBrush=False,sideBrush=False),
         wheelSpeedsMmPerSecond=dict(left=round(left),right=round(right),center=round((left+right)/2)),
         stasis=r.speed>10,
+        virtualWall=getattr(r,"virtual_wall",False),dirtDetect=getattr(r,"dirt",0),
+        buttons=getattr(r,"buttons",{}),songNumber=getattr(r,"song_number",0),songPlaying=time.monotonic()<getattr(r,"song_until",0),
+        mainBrushCurrentMa=round(abs(getattr(r,"brushes",{}).get("main",0))*3),sideBrushCurrentMa=round(abs(getattr(r,"brushes",{}).get("side",0))*2),
         **getattr(r,"ir",{}))
     if "right" in r.proximity:
         out["wallSignal"]=round(r.proximity["right"]*1023/4095)

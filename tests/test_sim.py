@@ -37,10 +37,17 @@ class Tests(unittest.TestCase):
         self.assertTrue(s["wheelOvercurrents"]["leftWheel"])
         self.assertNotIn("lidar",s)
         self.assertNotIn("imu",s)
-        self.assertNotIn("dirtDetect",s)
+        self.assertEqual(s["dirtDetect"],0)
         self.assertEqual(r.distance,12.5)
         r.sensors()
         self.assertEqual(r.distance,0)
+    def test_controls(self):
+        from sensors import snapshot
+        r=Rover(dict(name="control"))
+        r.command(dict(type="motors",motorPwm=dict(main=100,side=50,vacuum=0)))
+        self.assertEqual(snapshot(r)["mainBrushCurrentMa"],300)
+        r.command(dict(type="laser",laser=dict(action="on")))
+        self.assertTrue(r.state()["state"]["laserOn"])
     def test_protocol(self):
         r=Rover(dict(name="test"))
         self.assertEqual(r.hello()["type"],"hello")

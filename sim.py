@@ -103,6 +103,9 @@ class World:
             p.changeVisualShape(body,-1,textureUniqueId=tex,physicsClientId=c)
         return body
     def spawn(self,r):
+        if r.cfg.get("physicalWheels",False):
+            self.spawn_wheeled(r)
+            return
         c=self.client
         col=p.createCollisionShape(p.GEOM_CYLINDER,radius=.18,height=.15,physicsClientId=c)
         vis=p.createVisualShape(p.GEOM_CYLINDER,radius=.18,length=.15,rgbaColor=rgba(r.cfg["color"]),physicsClientId=c)
@@ -110,6 +113,23 @@ class World:
         r.body=p.createMultiBody(baseMass=2,baseCollisionShapeIndex=col,baseVisualShapeIndex=vis,basePosition=[r.x,r.y,.08],baseOrientation=p.getQuaternionFromEuler([0,0,r.yaw]),linkMasses=[0],linkCollisionShapeIndices=[-1],linkVisualShapeIndices=[front],linkPositions=[[.16,0,.055]],linkOrientations=[[0,0,0,1]],linkInertialFramePositions=[[0,0,0]],linkInertialFrameOrientations=[[0,0,0,1]],linkParentIndices=[0],linkJointTypes=[p.JOINT_FIXED],linkJointAxis=[[0,0,1]],physicsClientId=c)
         p.changeDynamics(r.body,-1,lateralFriction=.12,linearDamping=.15,angularDamping=.15,restitution=.05,physicsClientId=c)
         r.orientation=p.getQuaternionFromEuler([0,0,r.yaw]); r.z=.08
+        r.proximity={}; r.cliffs={}; r.bump_left=r.bump_right=False
+        r.enc_left=r.enc_right=0.; r.distance=r.angle=0.; r.sensor_tick=0
+        r.cliff_signals={}; r.wheel_drops={}; r.ir={}; r.wheel_current=(0,0)
+        r.temperature=getattr(r,"temperature",23.)
+    def spawn_wheeled(self,r):
+        c=self.client
+        chassis=p.createCollisionShape(p.GEOM_CYLINDER,radius=.15,height=.08,physicsClientId=c)
+        visual=p.createVisualShape(p.GEOM_CYLINDER,radius=.15,length=.08,rgbaColor=rgba(r.cfg["color"]),physicsClientId=c)
+        q=p.getQuaternionFromEuler([math.pi/2,0,0])
+        wheel=p.createCollisionShape(p.GEOM_CYLINDER,radius=.036,height=.025,collisionFrameOrientation=q,physicsClientId=c)
+        wvis=p.createVisualShape(p.GEOM_CYLINDER,radius=.036,length=.025,visualFrameOrientation=q,rgbaColor=[.08,.08,.08,1],physicsClientId=c)
+        caster=p.createCollisionShape(p.GEOM_SPHERE,radius=.025,physicsClientId=c)
+        cv=p.createVisualShape(p.GEOM_SPHERE,radius=.025,rgbaColor=[.25,.25,.25,1],physicsClientId=c)
+        r.body=p.createMultiBody(baseMass=2,baseCollisionShapeIndex=chassis,baseVisualShapeIndex=visual,basePosition=[r.x,r.y,.085],baseOrientation=p.getQuaternionFromEuler([0,0,r.yaw]),linkMasses=[.08,.08,.02,.02],linkCollisionShapeIndices=[wheel,wheel,caster,caster],linkVisualShapeIndices=[wvis,wvis,cv,cv],linkPositions=[[0,.14,-.049],[0,-.14,-.049],[.11,0,-.06],[-.11,0,-.06]],linkOrientations=[[0,0,0,1]]*4,linkInertialFramePositions=[[0,0,0]]*4,linkInertialFrameOrientations=[[0,0,0,1]]*4,linkParentIndices=[0]*4,linkJointTypes=[p.JOINT_REVOLUTE,p.JOINT_REVOLUTE,p.JOINT_FIXED,p.JOINT_FIXED],linkJointAxis=[[0,1,0],[0,1,0],[0,0,1],[0,0,1]],physicsClientId=c)
+        for j in (0,1): p.changeDynamics(r.body,j,lateralFriction=1.2,rollingFriction=.001,physicsClientId=c)
+        for j in (2,3): p.changeDynamics(r.body,j,lateralFriction=.015,physicsClientId=c)
+        r.orientation=p.getQuaternionFromEuler([0,0,r.yaw]); r.z=.085
         r.proximity={}; r.cliffs={}; r.bump_left=r.bump_right=False
         r.enc_left=r.enc_right=0.; r.distance=r.angle=0.; r.sensor_tick=0
         r.cliff_signals={}; r.wheel_drops={}; r.ir={}; r.wheel_current=(0,0)
@@ -141,6 +161,10 @@ class World:
                 while r.nav_path and math.dist((r.x,r.y),r.nav_path[0])<.12: r.nav_path.pop(0)
             else: r.nav_tick=0; r.nav_path=[]
             r.control(self.layout["docks"])
+            if r.cfg.get("physicalWheels",False):
+                for j,speed in enumerate((r.left,r.right)):
+                    p.setJointMotorControl2(r.body,j,p.VELOCITY_CONTROL,targetVelocity=speed/36,force=.35,physicsClientId=c)
+                continue
             v=(r.left+r.right)/2000
             omega=(r.right-r.left)/1000/.28
             vel,ang=p.getBaseVelocity(r.body,physicsClientId=c)
@@ -175,8 +199,13 @@ class World:
             r.wheel_current=(motor(r.left,r.speed-r.turn),motor(r.right,r.speed+r.turn))
             r.temperature+=(23+sum(r.wheel_current)*.009-r.temperature)/3600
             r.distance+=r.speed/60; r.angle+=math.degrees(ang[2])/60
-            r.enc_left+=(r.speed-r.turn)/60*508.8/(math.pi*72)
-            r.enc_right+=(r.speed+r.turn)/60*508.8/(math.pi*72)
+            if r.cfg.get("physicalWheels",False):
+                joints=p.getJointStates(r.body,[0,1],physicsClientId=c)
+                r.enc_left=joints[0][0]*508.8/math.tau; r.enc_right=joints[1][0]*508.8/math.tau
+                r.wheel_current=tuple(abs(j[3])/.35*1000 for j in joints)
+            else:
+                r.enc_left+=(r.speed-r.turn)/60*508.8/(math.pi*72)
+                r.enc_right+=(r.speed+r.turn)/60*508.8/(math.pi*72)
             r.sensor_tick+=1
             if r.sensor_tick%3==0: self.sense(r,pos[2])
     def sense(self,r,z):
@@ -218,6 +247,18 @@ class World:
                 if bearing>=-.3:r.ir["infraredCharacterLeft"]=code
                 if bearing<=.3:r.ir["infraredCharacterRight"]=code
             break
+        # Floor-local interaction zones use native MRR sensor semantics.
+        r.virtual_wall=False; r.dirt=0
+        for o in self.layout["objects"]:
+            if o.get("asset")=="virtual-wall":
+                a=o.get("yaw",0); dx=r.x-o["x"]; dy=r.y-o["y"]
+                along=dx*math.cos(a)+dy*math.sin(a); lateral=-dx*math.sin(a)+dy*math.cos(a)
+                if 0<along<3 and abs(lateral)<.17: r.virtual_wall=True
+            elif o.get("asset")=="dirt-patch" and math.dist((r.x,r.y),(o["x"],o["y"]))<.45:
+                r.dirt=max(r.dirt,round(o.get("dirt",255)))
+                if any(getattr(r,"brushes",{}).values()):
+                    o["dirt"]=max(0,o.get("dirt",255)-2)
+        if r.virtual_wall: r.ir["infraredCharacterOmni"]=162
         r.z=z
     def frame(self,r):
         w,h=r.cfg["width"],r.cfg["height"]

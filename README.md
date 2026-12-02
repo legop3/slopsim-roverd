@@ -33,3 +33,7 @@ docker run --rm -v "$PWD/tests:/tests:ro" slopsim python -m unittest discover -s
 ```
 
 The protocol reference is [MRR rover protocol](https://github.com/legop3/MultiRoombaRover/blob/main/docs/rover-protocol.md). Custom clients must track changes upstream.
+
+## Studio redesign
+
+The browser now uses a locally bundled Three.js editor with orbit controls, selection, move/rotate gizmos, snapping, undo/redo, duplication, object properties, asset search, world import/export and named world saves. Scene changes are staged until Apply scene; this rebuilds physics and is not a seamless live edit. Existing saved layouts are preserved; select Default house and Apply scene for the new furnished template. Procedural compound assets have matching collision and visual shapes; movable props include balls, chairs and crates. The library is original procedural geometry, not imported photorealistic models. PyBullet remains the server engine; Gazebo migration, separate render workers, articulated wheel models, spatial sound and interactive jointed doors are not implemented. No MRR changes.

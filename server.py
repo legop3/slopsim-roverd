@@ -2,6 +2,7 @@ import asyncio, contextlib, json, math, os, re, time, pathlib, logging, signal
 from urllib.parse import urlsplit
 from aiohttp import web, ClientSession, WSMsgType
 from sim import World, house, clamp
+from assets import CAT, instance
 
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("slopsim")
@@ -36,6 +37,8 @@ def layout_validate(l):
         for k in ("w","d","h"): number(o[k],.01,40)
         color(o["color"])
         number(o.get("mass",0),0,100)
+        number(o.get("yaw",0),-100,100)
+        if o.get("asset") and o["asset"] not in CAT: raise ValueError("Unknown asset")
     for d in l["docks"]:
         for k in ("x","y"): number(d[k],-19,19)
         number(d["yaw"],-100,100)
@@ -120,7 +123,7 @@ class Simulation:
         self.world=World(layout_validate(saved.get("layout",house())))
         for item in saved.get("rovers",[]):
             r=Rover(item["config"],item["pose"]); r.battery=item.get("battery",100); self.world.add(r)
-        self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0
+        self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0; self.paused=False; self.speed_factor=1; self.revision=0
     def save(self):
         doc=dict(layout=self.world.layout,rovers=[dict(config=r.cfg,pose=[r.x,r.y,r.yaw],battery=r.battery) for r in self.world.robots.values()])
         tmp=PATH.with_suffix(".tmp"); tmp.write_text(json.dumps(doc,indent=2)); tmp.replace(PATH)
@@ -145,8 +148,8 @@ class Simulation:
     async def physics(self):
         last=time.monotonic(); accumulator=0; saved=last
         while True:
-            now=time.monotonic(); accumulator+=min(.2,now-last); last=now
-            while accumulator>=1/60: self.world.step(); accumulator-=1/60
+            now=time.monotonic(); accumulator+=min(.2,now-last)*self.speed_factor if not self.paused else 0; last=now
+            while accumulator>=1/60 and not self.paused: self.world.step(); accumulator-=1/60
             if now-saved>10: self.save(); saved=now
             await asyncio.sleep(.005)
     async def connection(self,r):
@@ -215,7 +218,7 @@ def make_app():
     @routes.get("/health")
     async def health(req): return web.json_response(dict(ok=True))
     @routes.get("/api/state")
-    async def state(req): return web.json_response(dict(renderer=sim.world.renderer_name,layout=sim.world.layout,rovers=[r.public() for r in sim.world.robots.values()]))
+    async def state(req): return web.json_response(dict(renderer=sim.world.renderer_name,layout=sim.world.layout,revision=sim.revision,paused=sim.paused,speed=sim.speed_factor,poses=sim.world.poses(),rovers=[r.public() for r in sim.world.robots.values()]))
     @routes.post("/api/rovers")
     async def add(req):
         try:
@@ -247,12 +250,44 @@ def make_app():
         if not r: raise web.HTTPNotFound()
         await sim.stop_rover(r); sim.world.remove(r.cfg["name"]); sim.save()
         return web.json_response(dict(ok=True))
+    @routes.get("/api/assets")
+    async def assets(req):
+        return web.json_response({k:{**a,"object":instance(k,0,0)} for k,a in CAT.items()})
+    @routes.post("/api/simulation")
+    async def simulation(req):
+        try:
+            d=await req.json()
+            if "paused" in d:
+                if type(d["paused"]) is not bool: raise ValueError("Invalid pause")
+                sim.paused=d["paused"]
+            if "speed" in d: sim.speed_factor=number(d["speed"],.25,2)
+            return web.json_response(dict(paused=sim.paused,speed=sim.speed_factor))
+        except (ValueError,TypeError) as e: raise web.HTTPBadRequest(text=str(e))
+    @routes.get("/api/worlds")
+    async def worlds(req):
+        folder=DATA/"worlds"; folder.mkdir(exist_ok=True)
+        return web.json_response(sorted(p.stem for p in folder.glob("*.json")))
+    @routes.put("/api/worlds/{name}")
+    async def save_world(req):
+        name=req.match_info["name"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",name): raise web.HTTPBadRequest(text="Invalid name")
+        folder=DATA/"worlds"; folder.mkdir(exist_ok=True)
+        target=folder/(name+".json"); temp=target.with_suffix(".tmp")
+        temp.write_text(json.dumps(sim.world.layout)); temp.replace(target)
+        return web.json_response(dict(ok=True))
+    @routes.get("/api/worlds/{name}")
+    async def load_world(req):
+        name=req.match_info["name"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",name): raise web.HTTPBadRequest()
+        target=DATA/"worlds"/(name+".json")
+        if not target.exists(): raise web.HTTPNotFound()
+        return web.json_response(json.loads(target.read_text()))
     @routes.get("/api/world/default")
     async def default_world(req): return web.json_response(house())
     @routes.put("/api/world")
     async def world(req):
         try:
-            layout=layout_validate(await req.json()); sim.world.layout=layout; sim.world.build(); sim.save()
+            layout=layout_validate(await req.json()); sim.world.layout=layout; sim.world.build(); sim.revision+=1; sim.save()
             return web.json_response(dict(ok=True))
         except (ValueError,KeyError,TypeError) as e: raise web.HTTPBadRequest(text=str(e))
     @routes.get("/api/view/{name}")
@@ -272,5 +307,6 @@ def make_app():
         hdr=struct.pack("<2sIHHI",b"BM",54+len(pixels),0,0,54)+struct.pack("<IiiHHIIiiII",40,w,h,1,24,0,len(pixels),2835,2835,0,0)
         return web.Response(body=hdr+pixels,content_type="image/bmp",headers={"Cache-Control":"no-store"})
     app.add_routes(routes)
+    app.router.add_static("/static/",pathlib.Path(__file__).parent/"web")
     return app
 if __name__=="__main__": web.run_app(make_app(),host="0.0.0.0",port=int(os.getenv("PORT","8080")))

@@ -2,11 +2,12 @@
 import math, os, pkgutil, logging, tempfile, struct, zlib
 import pybullet as p
 import numpy as np
+from assets import CAT, furnished
 
 def box(x,y,w,d,h,color,z=None):
     return dict(x=x,y=y,w=w,d=d,h=h,color=color,z=h/2 if z is None else z)
 
-def house():
+def legacy_house():
     walls=[box(0,-4,12,.15,2.5,"#e0d7c4"),box(0,4,12,.15,2.5,"#e0d7c4"),box(-6,0,.15,8,2.5,"#e0d7c4"),box(6,0,.15,8,2.5,"#e0d7c4"),box(0,-2.5,.15,3,2.5,"#d1c8b7"),box(0,2.7,.15,2.6,2.5,"#d1c8b7"),box(3,0,3.8,.15,2.5,"#d1c8b7")]
     furniture=[box(-4,-2,2,.85,.55,"#527a89"),box(-4,-2.38,2,.18,.95,"#527a89"),box(-3,-.6,1.1,.7,.42,"#98724d"),box(-5,2,1.3,2,.5,"#a7b5d1"),box(-5,2.8,1.3,.4,.68,"#ece9dd"),box(3,-2,1.5,1,.75,"#a17e54"),box(2,-2,.45,.45,.5,"#666b67"),box(4,-2,.45,.45,.5,"#666b67"),box(4,3,2,.65,.9,"#8b9098"),box(5,2,.6,.6,.75,"#536c48")]
     # Detailed furniture, skirting, rugs, cabinet doors and movable clutter.
@@ -26,6 +27,8 @@ def house():
         o=box(x,y,.19,.22,.24,"#bd8950"); o["mass"]=.25; extra.append(o)
     return dict(objects=walls+furniture+extra,docks=[dict(x=-5.5,y=-.4,yaw=0),dict(x=5.5,y=1.2,yaw=math.pi)],floor="#b8a48a")
 
+def house(): return furnished()
+
 def rgba(s):
     return [int(s[i:i+2],16)/255 for i in (1,3,5)]+[1]
 
@@ -35,6 +38,7 @@ class World:
     def __init__(self, layout):
         self.client=p.connect(p.DIRECT)
         self.layout=layout
+        self.object_bodies=[]
         self.renderer=p.ER_TINY_RENDERER
         self.plugin=-1
         if os.getenv('SIM_RENDERER','auto')!='tiny':
@@ -52,20 +56,36 @@ class World:
     def build(self):
         p.resetSimulation(physicsClientId=self.client)
         self.textures.clear()
+        self.object_bodies=[]
         p.setPhysicsEngineParameter(numSolverIterations=50,physicsClientId=self.client)
         p.setGravity(0,0,-9.81,physicsClientId=self.client)
         p.setTimeStep(1/60,physicsClientId=self.client)
         self.make_box(box(0,0,40,40,.1,self.layout["floor"],-.05))
-        for o in self.layout["objects"]: self.make_box(o)
+        for o in self.layout["objects"]: self.object_bodies.append(self.make_object(o))
         for d in self.layout["docks"]:
             self.make_box(box(d["x"]-.22*math.cos(d["yaw"]),d["y"]-.22*math.sin(d["yaw"]),.12,.12,.13,"#47b88a"))
         for r in self.robots.values(): self.spawn(r)
+    def make_object(self,o):
+        if not o.get("asset"): return self.make_box(o)
+        c=self.client; parts=CAT[o["asset"]]["parts"]
+        types=[{"box":p.GEOM_BOX,"sphere":p.GEOM_SPHERE,"cylinder":p.GEOM_CYLINDER}[v["shape"]] for v in parts]
+        half=[[v[k]/2 for k in ("w","d","h")] for v in parts]
+        radii=[v["w"]/2 for v in parts]; lengths=[v["h"] for v in parts]
+        positions=[[v[k] for k in ("x","y","z")] for v in parts]
+        orientations=[p.getQuaternionFromEuler([v["pitch"],0,0]) for v in parts]
+        col=p.createCollisionShapeArray(shapeTypes=types,halfExtents=half,radii=radii,lengths=lengths,collisionFramePositions=positions,collisionFrameOrientations=orientations,physicsClientId=c)
+        vis=p.createVisualShapeArray(shapeTypes=types,halfExtents=half,radii=radii,lengths=lengths,visualFramePositions=positions,visualFrameOrientations=orientations,rgbaColors=[rgba(v["color"]) for v in parts],physicsClientId=c)
+        body=p.createMultiBody(o.get("mass",0),col,vis,[o["x"],o["y"],o["z"]],p.getQuaternionFromEuler([0,0,o.get("yaw",0)]),physicsClientId=c)
+        p.changeDynamics(body,-1,lateralFriction=.6,restitution=.2,physicsClientId=c)
+        return body
+    def poses(self):
+        return [list(p.getBasePositionAndOrientation(b,physicsClientId=self.client)) for b in self.object_bodies]
     def make_box(self,o):
         c=self.client
         half=[o[k]/2 for k in ("w","d","h")]
         col=p.createCollisionShape(p.GEOM_BOX,halfExtents=half,physicsClientId=c)
         vis=p.createVisualShape(p.GEOM_BOX,halfExtents=half,rgbaColor=rgba(o["color"]),physicsClientId=c)
-        body=p.createMultiBody(o.get("mass",0),col,vis,[o["x"],o["y"],o["z"]],physicsClientId=c)
+        body=p.createMultiBody(o.get("mass",0),col,vis,[o["x"],o["y"],o["z"]],p.getQuaternionFromEuler([0,0,o.get("yaw",0)]),physicsClientId=c)
         p.changeDynamics(body,-1,lateralFriction=.65,restitution=.08,physicsClientId=c)
         if o["w"]==40 and o["d"]==40:
             # Procedural wood-grain texture; no external assets.
@@ -155,5 +175,5 @@ class World:
     def render(self,eye,target,up,w,h,fov,light=False):
         view=p.computeViewMatrix(eye,target,up)
         proj=p.computeProjectionMatrixFOV(fov,w/h,.025,50)
-        _,_,pixels,_,_=p.getCameraImage(w,h,view,proj,renderer=p.ER_TINY_RENDERER,lightDirection=[1,1,3],lightAmbientCoeff=.75 if light else .45,lightDiffuseCoeff=.75,shadow=int(self.plugin>=0),flags=p.ER_NO_SEGMENTATION_MASK,physicsClientId=self.client)
+        _,_,pixels,_,_=p.getCameraImage(w,h,view,proj,renderer=self.renderer,lightDirection=[1,1,3],lightAmbientCoeff=.75 if light else .45,lightDiffuseCoeff=.75,shadow=int(self.plugin>=0),flags=p.ER_NO_SEGMENTATION_MASK,physicsClientId=self.client)
         return np.asarray(pixels,dtype=np.uint8).reshape(h,w,4)[:,:,:3].copy()

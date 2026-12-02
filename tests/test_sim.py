@@ -23,6 +23,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(r.distance,500)
         self.assertEqual(r.enc_left,1000)
         self.assertEqual(snapshot(r)["wheelLeftCurrentMa"],90)
+    def test_audible_motor_and_speaker(self):
+        import numpy as np
+        from audio import mix,SAMPLES
+        r=Rover(dict(name="a"))
+        r.left=r.right=200
+        pcm=np.frombuffer(mix(r,[r],10,include_self=True),dtype="<i2")
+        self.assertGreater(np.max(np.abs(pcm)),100)
+        r.stop();r.audio_time=10;r.audio_frame=np.full(SAMPLES,1000,dtype=np.int16)
+        self.assertEqual(np.frombuffer(mix(r,[r],10,include_self=True),dtype="<i2")[0],500)
     def test_protocol(self):
         r=Rover(dict(name="a"))
         r.command(dict(type="drive",driveDirect=dict(left=200,right=200)))

@@ -106,6 +106,16 @@ func rebuild(layout: Dictionary, catalog: Dictionary):
 	clear(objects)
 	object_nodes.clear()
 	var ground = part({"w":40,"d":40,"h":0.1,"color":layout.floor,"z":-0.05})
+	var wood = NoiseTexture2D.new()
+	wood.width=512
+	wood.height=512
+	wood.seamless=true
+	var grain=FastNoiseLite.new()
+	grain.frequency=0.07
+	wood.noise=grain
+	var mat: StandardMaterial3D = ground.material_override
+	mat.albedo_texture=wood
+	mat.uv1_scale=Vector3(16,16,16)
 	var floor_body = StaticBody3D.new()
 	objects.add_child(floor_body)
 	solid(floor_body,ground)
@@ -124,9 +134,12 @@ func rebuild(layout: Dictionary, catalog: Dictionary):
 		var asset = o.get("asset","")
 		if catalog.has(asset):
 			for component in catalog[asset].parts:
-				solid(root,part(component))
+				var scaled = component.duplicate()
+				for pair in [["x","sx"],["y","sy"],["z","sz"],["w","sx"],["d","sy"],["h","sz"]]:
+					scaled[pair[0]]=float(component[pair[0]])*float(o.get(pair[1],1))
+				solid(root,part(scaled))
 		else:
-			solid(root,part({"w":o.w,"d":o.d,"h":o.h,"color":o.color}))
+			solid(root,part({"w":float(o.w)*float(o.get("sx",1)),"d":float(o.d)*float(o.get("sy",1)),"h":float(o.h)*float(o.get("sz",1)),"color":o.color}))
 		root.position = Vector3(o.x,o.z,-o.y)
 		root.rotation.y = o.get("yaw",0)
 	for d in layout.docks:

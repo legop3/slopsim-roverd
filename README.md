@@ -10,3 +10,7 @@ docker compose up -d
 Open http://localhost:8080. The management API has no authentication; keep it private. Existing JSON worlds and rover configuration are retained; obsolete physicalWheels settings are ignored. Enable speaker/microphone per rover for MRR RTSP audio. Godot runs under Xvfb and may use CPU software graphics. VAAPI/NVENC require host devices and supported drivers.
 
 The stable drive model uses collision-constrained differential-drive motion and simulated wheel odometry rather than articulated suspension. Rigid props receive push forces. The sensor model reports only MRR-native fields. It is not calibrated physical hardware emulation. Imported model packs, actual suspension and full acoustic propagation are not included. The scene editor and persistence are retained. CI builds and runs the container and requests a Godot frame before publication.
+
+### Studio audio and construction
+
+Select a rover and click Listen to rover to hear its live speaker stream plus synthesized motor, brush, collision and song sounds. Virtual microphones use the same mechanical sound mixer; they exclude their own MRR speaker to prevent feedback. The browser uses a bounded Web Audio playback queue. Scene tools now include scale, two-click wall drawing and charging dock editing. Floor texture is procedural. This is synthesized audio, not sampled recordings or a full acoustic simulation. Imported assets and articulated suspension remain outstanding.

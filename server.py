@@ -4,7 +4,7 @@ from aiohttp import web, ClientSession, WSMsgType
 from sim import World, house, clamp
 from assets import CAT, instance
 from sensors import snapshot
-from audio import receive as receive_audio, publish as publish_audio
+from audio import receive as receive_audio, publish as publish_audio, mix, SAMPLES, RATE
 from render_worker import Renderer
 
 logging.basicConfig(level=logging.INFO)
@@ -47,6 +47,7 @@ def layout_validate(l):
         number(o.get("friction",.6),0,2)
         number(o.get("restitution",.2),0,1)
         number(o.get("yaw",0),-100,100)
+        for k in ("sx","sy","sz"): number(o.get(k,1),.1,10)
         if o.get("asset") and o["asset"] not in CAT: raise ValueError("Unknown asset")
     for d in l["docks"]:
         for k in ("x","y"): number(d[k],-19,19)
@@ -155,7 +156,8 @@ class Rover:
             song=m["song"]; notes=song["notes"]
             if not 1<=len(notes)<=16: raise ValueError("Invalid note count")
             self.song_number=int(number(song.get("slot",0),0,4))
-            self.song_until=time.monotonic()+sum(number(n["duration"],1,255) for n in notes)/64
+            self.song_notes=[(int(number(n['note'],0,127)),number(n['duration'],1,255)/64) for n in notes]
+            self.song_started=time.monotonic(); self.song_until=self.song_started+sum(d for _,d in self.song_notes)
         elif t=="tts": self.last_tts=m["tts"]["text"]
         else: raise ValueError("Unsupported command: "+t)
     def public(self):
@@ -327,6 +329,22 @@ def make_app():
         if key not in r.buttons or type(d.get("pressed")) is not bool: raise web.HTTPBadRequest()
         r.buttons[key]=d["pressed"]
         return web.json_response(dict(ok=True))
+    @routes.get("/api/listen/{name}")
+    async def listen(req):
+        name=req.match_info["name"]
+        if name not in sim.world.robots: raise web.HTTPNotFound()
+        ws=web.WebSocketResponse(heartbeat=15); await ws.prepare(req)
+        deadline=time.monotonic()
+        try:
+            while not ws.closed and name in sim.world.robots:
+                r=sim.world.robots[name]
+                await asyncio.wait_for(ws.send_bytes(mix(r,list(sim.world.robots.values()),include_self=True)),.25)
+                deadline+=.02
+                if deadline<time.monotonic()-.1:deadline=time.monotonic()
+                await asyncio.sleep(max(.001,deadline-time.monotonic()))
+        except (ConnectionError,asyncio.TimeoutError):pass
+        finally:await ws.close()
+        return ws
     @routes.get("/health")
     async def health(req): return web.json_response(dict(ok=True))
     @routes.get("/api/live")

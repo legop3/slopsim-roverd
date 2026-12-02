@@ -40,23 +40,10 @@ class World:
         self.client=p.connect(p.DIRECT)
         self.layout=layout
         self.object_bodies=[]
-        self.renderer=p.ER_TINY_RENDERER
-        self.plugin=-1
-        if rendering and os.getenv('SIM_RENDERER','auto')!='tiny':
-            try:
-                loader=pkgutil.get_loader('eglRenderer')
-                if loader: self.plugin=p.loadPlugin(loader.get_filename(),'_eglRendererPlugin',physicsClientId=self.client)
-                if self.plugin>=0: self.renderer=p.ER_BULLET_HARDWARE_OPENGL
-            except Exception: logging.exception('EGL unavailable; using TinyRenderer')
-        logging.info('Renderer: %s',self.renderer_name)
-        self.textures={}
         self.robots={}
         self.build()
-    @property
-    def renderer_name(self): return 'EGL/OpenGL' if self.plugin>=0 else 'TinyRenderer'
     def build(self):
         p.resetSimulation(physicsClientId=self.client)
-        self.textures.clear()
         self.object_bodies=[]
         p.setPhysicsEngineParameter(numSolverIterations=50,physicsClientId=self.client)
         p.setGravity(0,0,-9.81,physicsClientId=self.client)
@@ -105,19 +92,6 @@ class World:
         vis=p.createVisualShape(p.GEOM_BOX,halfExtents=half,rgbaColor=rgba(o["color"]),physicsClientId=c)
         body=p.createMultiBody(o.get("mass",0),col,vis,[o["x"],o["y"],o["z"]],p.getQuaternionFromEuler([0,0,o.get("yaw",0)]),physicsClientId=c)
         p.changeDynamics(body,-1,lateralFriction=o.get("friction",.65),restitution=o.get("restitution",.08),physicsClientId=c)
-        if o["w"]==40 and o["d"]==40:
-            # Procedural wood-grain texture; no external assets.
-            size=256
-            yy,xx=np.indices((size,size))
-            grain=5*np.sin(xx*.6+2*np.sin(yy*.045))+4*np.sin(xx*1.7)
-            seam=np.where((xx%64)<2,-35,0)+np.where(((yy+(xx//64)*71)%128)<2,-25,0)
-            rgb=np.clip(np.array([184,164,138])[None,None,:]+(grain+seam)[:,:,None],0,255).astype(np.uint8)
-            def chunk(tag,data): return struct.pack(">I",len(data))+tag+data+struct.pack(">I",zlib.crc32(tag+data)&0xffffffff)
-            png=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",size,size,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(b"".join(b"\0"+row.tobytes() for row in rgb)))+chunk(b"IEND",b"")
-            with tempfile.NamedTemporaryFile(suffix=".png") as temp:
-                temp.write(png); temp.flush()
-                tex=p.loadTexture(temp.name,physicsClientId=c)
-            p.changeVisualShape(body,-1,textureUniqueId=tex,physicsClientId=c)
         return body
     def spawn(self,r):
         if r.cfg.get("physicalWheels",False):
@@ -277,16 +251,10 @@ class World:
                     o["dirt"]=max(0,o.get("dirt",255)-2)
         if r.virtual_wall: r.ir["infraredCharacterOmni"]=162
         r.z=z
-    def frame(self,r):
-        w,h=r.cfg["width"],r.cfg["height"]
-        t=math.radians(r.tilt)
-        rot=np.asarray(p.getMatrixFromQuaternion(r.orientation)).reshape(3,3)
-        eye=np.array([r.x,r.y,r.z])+rot@np.array([.19,0,.11])
-        target=eye+rot@np.array([math.cos(t),0,math.sin(t)])
-        up=rot@np.array([-math.sin(t),0,math.cos(t)])
-        return self.render(eye.tolist(),target.tolist(),up.tolist(),w,h,r.cfg["fov"],r.light)
-    def render(self,eye,target,up,w,h,fov,light=False):
-        view=p.computeViewMatrix(eye,target,up)
-        proj=p.computeProjectionMatrixFOV(fov,w/h,.025,50)
-        _,_,pixels,_,_=p.getCameraImage(w,h,view,proj,renderer=self.renderer,lightDirection=[1,1,3],lightAmbientCoeff=.75 if light else .15+.45*self.layout.get("daylight",1),lightDiffuseCoeff=.2+.55*self.layout.get("daylight",1),shadow=int(self.plugin>=0),flags=p.ER_NO_SEGMENTATION_MASK,physicsClientId=self.client)
-        return np.asarray(pixels,dtype=np.uint8).reshape(h,w,4)[:,:,:3].copy()
+        r.laser_hit=None
+        if getattr(r,'laser',False):
+            rot=np.asarray(p.getMatrixFromQuaternion(r.orientation)).reshape(3,3)
+            origin=np.array([r.x,r.y,z])+rot@np.array([.19,0,.11])
+            t=math.radians(r.tilt); end=origin+rot@np.array([math.cos(t),0,math.sin(t)])*20
+            hit=p.rayTest(origin.tolist(),end.tolist(),physicsClientId=self.client)[0]
+            if hit[0]>=0: r.laser_hit=list(hit[3])

@@ -55,3 +55,7 @@ Object-only scene commits now retain unchanged physics bodies and rover bodies; 
 ## Virtual audio
 
 Enable speakerEnabled to subscribe continuously to MRR's existing /name-speaker RTSP stream; enable microphoneEnabled to publish a mono 48 kHz Opus virtual microphone at /name-audio. The microphone mixes nearby simulated speakers with distance attenuation and per-speaker volume, excludes self, and drops stale audio. This is a simple spatial mixer, not acoustic propagation or wall occlusion. No host audio device or new MRR protocol is required. Both options default off. Speaker PCM is consumed by other simulated rovers rather than played through the host's sound card. The live RTSP path requires integration testing.
+
+## Godot renderer
+
+Camera rendering now runs exclusively in Godot 4.4.1 (OpenGL compatibility renderer), under Xvfb in Docker. PyBullet remains physics-only. The renderer receives snapshots over a private loopback TCP connection and returns raw RGB frames to FFmpeg. Scene geometry, physical poses, daylight and camera attitude are synchronized; rover headlights are real spotlights and laser dots use physics ray intersections. No alternate camera renderer is maintained. Xvfb can use Mesa software GL; GPU acceleration depends on host/display driver configuration and has not been validated. The old EGL/TinyRenderer instructions above are superseded. Imported asset packs and arbitrary model importing are not included in this change.

@@ -5,9 +5,7 @@ from sim import World, house, clamp
 from assets import CAT, instance
 from sensors import snapshot
 from audio import receive as receive_audio, publish as publish_audio
-from concurrent.futures import ProcessPoolExecutor
-import multiprocessing
-from render_worker import render
+from render_worker import Renderer
 
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("slopsim")
@@ -166,13 +164,12 @@ class Simulation:
         self.world=World(layout_validate(saved.get("layout",house())),rendering=False)
         for item in saved.get("rovers",[]):
             r=Rover(item["config"],item["pose"]); r.battery=item.get("battery",100); r.speaker.update(item.get("speaker",{})); self.world.add(r)
-        self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0; self.paused=False; self.speed_factor=1; self.revision=0; self.render_pool=None; self.render_lock=asyncio.Lock(); self.render_backend='Starting renderer'
+        self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0; self.paused=False; self.speed_factor=1; self.revision=0; self.renderer=Renderer(); self.render_lock=asyncio.Lock(); self.render_backend='Starting renderer'
     def save(self):
         doc=dict(layout=self.world.layout,rovers=[dict(config=r.cfg,pose=[r.x,r.y,r.yaw],battery=r.battery,speaker=r.speaker) for r in self.world.robots.values()])
         tmp=PATH.with_suffix(".tmp"); tmp.write_text(json.dumps(doc,indent=2)); tmp.replace(PATH)
     async def start(self,app):
         self.session=ClientSession()
-        self.render_pool=ProcessPoolExecutor(max_workers=1,mp_context=multiprocessing.get_context('spawn'))
         self.tasks=[asyncio.create_task(self.physics())]
         for r in self.world.robots.values(): self.start_rover(r)
     def start_rover(self,r):
@@ -192,13 +189,13 @@ class Simulation:
         for t in self.tasks: t.cancel()
         await asyncio.gather(*self.tasks,return_exceptions=True)
         self.save(); await self.session.close()
-        if self.render_pool: self.render_pool.shutdown(wait=False,cancel_futures=True)
+        await self.renderer.close()
     async def frame(self,name):
         # Only one pending render is submitted; snapshot after acquiring the lock.
         async with self.render_lock:
-            snapshot=(self.revision,self.world.layout,self.world.poses(),{n:dict(config=r.cfg,x=r.x,y=r.y,z=r.z,yaw=r.yaw,orientation=r.orientation,tilt=r.tilt,light=r.light) for n,r in self.world.robots.items()})
-            frame,backend=await asyncio.get_running_loop().run_in_executor(self.render_pool,render,snapshot,name)
-            self.render_backend=backend
+            snapshot=(self.revision,self.world.layout,self.world.poses(),{n:dict(config=r.cfg,x=r.x,y=r.y,z=r.z,yaw=r.yaw,orientation=r.orientation,tilt=r.tilt,light=r.light,laser=r.laser,laserHit=getattr(r,'laser_hit',None)) for n,r in self.world.robots.items()})
+            frame=await self.renderer.frame(*snapshot,name)
+            self.render_backend='Godot 4 / OpenGL'
             return frame
     async def physics(self):
         last=time.monotonic(); accumulator=0; saved=last

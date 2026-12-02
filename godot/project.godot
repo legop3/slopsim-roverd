@@ -1,0 +1,11 @@
+config_version=5
+[application]
+config/name="SlopSim Renderer"
+run/main_scene="res://main.tscn"
+[display]
+window/size/viewport_width=64
+window/size/viewport_height=64
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false

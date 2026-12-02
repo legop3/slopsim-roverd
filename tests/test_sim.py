@@ -14,7 +14,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(a.proximity),6)
         self.assertEqual(len(a.cliffs),4)
         self.assertGreater(a.enc_left,0)
-        self.assertEqual(w.frame(a).shape,(180,320,3))
+        self.assertEqual(len(w.poses()),len(w.layout["objects"]))
     def test_compound_assets(self):
         from assets import CAT, instance
         self.assertGreater(len(CAT),30)

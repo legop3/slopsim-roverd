@@ -14,3 +14,7 @@ The stable drive model uses collision-constrained differential-drive motion and 
 ### Studio audio and construction
 
 Select a rover and click Listen to rover to hear its live speaker stream plus synthesized motor, brush, collision and song sounds. Virtual microphones use the same mechanical sound mixer; they exclude their own MRR speaker to prevent feedback. The browser uses a bounded Web Audio playback queue. Scene tools now include scale, two-click wall drawing and charging dock editing. Floor texture is procedural. This is synthesized audio, not sampled recordings or a full acoustic simulation. Imported assets and articulated suspension remain outstanding.
+
+## Development roadmap
+
+See [ROADMAP.md](ROADMAP.md) for the tracked product completion checklist, acceptance criteria, and release requirements. Update the roadmap with each implementation change.

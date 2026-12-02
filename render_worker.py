@@ -24,7 +24,8 @@ def render(snapshot,name):
             r=SimpleNamespace(cfg=cfg,x=d["x"],y=d["y"],yaw=d["yaw"])
             world.add(r)
         r.x,r.y,r.z,r.yaw,r.tilt,r.light=d["x"],d["y"],d["z"],d["yaw"],d["tilt"],d["light"]
-        p.resetBasePositionAndOrientation(r.body,[r.x,r.y,r.z],d["orientation"],physicsClientId=world.client)
+        r.orientation=d["orientation"]
+        p.resetBasePositionAndOrientation(r.body,[r.x,r.y,r.z],r.orientation,physicsClientId=world.client)
     for b,(pos,ori) in zip(world.object_bodies,poses):
         p.resetBasePositionAndOrientation(b,pos,ori,physicsClientId=world.client)
     if name=="overview":

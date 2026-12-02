@@ -4,6 +4,7 @@ from aiohttp import web, ClientSession, WSMsgType
 from sim import World, house, clamp
 from assets import CAT, instance
 from sensors import snapshot
+from audio import receive as receive_audio, publish as publish_audio
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing
 from render_worker import render
@@ -13,7 +14,7 @@ log=logging.getLogger("slopsim")
 DATA=pathlib.Path(os.getenv("DATA_DIR","data"))
 DATA.mkdir(parents=True,exist_ok=True)
 PATH=DATA/"simulation.json"
-DEFAULT=dict(name="virtual-rover",description="SlopSim virtual rover",server="localhost",private=False,color="#4386c6",maxSpeed=300,width=1280,height=720,fps=30,fov=70,rtspPort=8554,enabled=True,physicalWheels=False,encoder='software',bitrate=2500)
+DEFAULT=dict(name="virtual-rover",description="SlopSim virtual rover",server="localhost",private=False,color="#4386c6",maxSpeed=300,width=1280,height=720,fps=30,fov=70,rtspPort=8554,enabled=True,physicalWheels=False,encoder='software',bitrate=2500,speakerEnabled=False,microphoneEnabled=False)
 def number(v,a,b):
     if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not a<=v<=b: raise ValueError("Invalid number")
     return v
@@ -30,7 +31,7 @@ def validate(cfg):
     if c["encoder"] not in ("software","vaapi","nvenc"): raise ValueError("Invalid encoder")
     if type(c["bitrate"]) is not int: raise ValueError("Bitrate must be integer")
     number(c["bitrate"],250,20000)
-    for k in ("private","enabled","physicalWheels"):
+    for k in ("private","enabled","physicalWheels","speakerEnabled","microphoneEnabled"):
         if type(c[k]) is not bool: raise ValueError(k+" must be boolean")
     if not isinstance(c["description"],str) or len(c["description"])>256: raise ValueError("Invalid description")
     return {k:c[k] for k in DEFAULT}
@@ -66,6 +67,7 @@ class Rover:
         self.enc_left=self.enc_right=self.distance=self.angle=0.
         self.latest_frame=None; self.actual_fps=0.; self.render_ms=0.
         self.speaker=dict(volume=50,sync1=False,sync2=False)
+        self.audio_task=None; self.mic_task=None; self.audio_frame=None; self.audio_time=0; self.audio_status="disabled"
         self.brushes=dict(main=0,side=0,vacuum=0); self.buttons={k:False for k in ("clean","spot","dock","minute","hour","day","schedule","clock")}
         self.laser=False; self.song_number=0; self.song_until=0; self.dirt=0; self.virtual_wall=False
     def stop(self): self.left=self.right=0
@@ -97,7 +99,7 @@ class Rover:
         if self.battery<=0 and not self.docked: self.stop(); self.seeking=False
     def hello(self):
         c=self.cfg; base=f'rtsp://{c["server"]}:{c["rtspPort"]}/{c["name"]}'
-        return dict(type="hello",name=c["name"],description=c["description"],color=c["color"],maxWheelSpeed=c["maxSpeed"],private=dict(enabled=c["private"]),headlight=dict(enabled=True,initialOn=self.light),laser=dict(enabled=True,initialOn=self.laser),speaker=self.speaker,cameraServo=dict(enabled=True,minAngle=-45,maxAngle=45,homeAngle=0,nudgeDegrees=5,allowRawPulse=False),media=dict(rtspPort=c["rtspPort"],video=dict(enabled=True,profile="slopsim",publishUrl=base),audioCapture=dict(enabled=False),audioPlayback=dict(enabled=False)))
+        return dict(type="hello",name=c["name"],description=c["description"],color=c["color"],maxWheelSpeed=c["maxSpeed"],private=dict(enabled=c["private"]),headlight=dict(enabled=True,initialOn=self.light),laser=dict(enabled=True,initialOn=self.laser),speaker=self.speaker,cameraServo=dict(enabled=True,minAngle=-45,maxAngle=45,homeAngle=0,nudgeDegrees=5,allowRawPulse=False),media=dict(rtspPort=c["rtspPort"],video=dict(enabled=True,profile="slopsim",publishUrl=base),audioCapture=dict(enabled=c["microphoneEnabled"],profile="slopsim",publishUrl=base+"-audio"),audioPlayback=dict(enabled=c["speakerEnabled"],profile="slopsim",streamUrl=base+"-speaker")))
     def state(self):
         phase="undocking" if self.undock else "charging" if self.docked and self.battery<100 else "docked" if self.docked else "assisting" if self.assist else "seeking" if self.seeking else "idle"
         return dict(type="roverState",state=dict(drivingMode=not(self.docked or self.seeking),dockAssist=self.assist,docking=self.seeking,docked=self.docked,battery=dict(percent=round(self.battery),charging=self.docked and self.battery<100,low=self.battery<=10,critical=self.battery<=2,needsCharge=self.battery<=10),headlightOn=self.light,laserOn=self.laser,speaker=self.speaker,dockingStatus=dict(phase=phase,movementLocked=bool(self.docked or self.undock or self.seeking),cameraLocked=bool(self.assist),error=None)))
@@ -156,7 +158,7 @@ class Rover:
         elif t=="tts": self.last_tts=m["tts"]["text"]
         else: raise ValueError("Unsupported command: "+t)
     def public(self):
-        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,laser=self.laser,z=getattr(self,"z",.08),orientation=getattr(self,"orientation",[0,0,0,1]),sensors=snapshot(self),navPath=getattr(self,"nav_path",[]),actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
+        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,audioStatus=self.audio_status,laser=self.laser,z=getattr(self,"z",.08),orientation=getattr(self,"orientation",[0,0,0,1]),sensors=snapshot(self),navPath=getattr(self,"nav_path",[]),actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
 
 class Simulation:
     def __init__(self):
@@ -177,10 +179,13 @@ class Simulation:
         if r.cfg["enabled"]:
             r.task=asyncio.create_task(self.connection(r))
             r.video_task=asyncio.create_task(self.video(r))
+            if r.cfg["speakerEnabled"]: r.audio_task=asyncio.create_task(receive_audio(r))
+            if r.cfg["microphoneEnabled"]: r.mic_task=asyncio.create_task(publish_audio(r,lambda: list(self.world.robots.values())))
     async def stop_rover(self,r):
-        tasks=[t for t in (r.task,r.video_task) if t]
+        tasks=[t for t in (r.task,r.video_task,r.audio_task,r.mic_task) if t]
         for t in tasks: t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
+        r.audio_status="disabled"; r.audio_frame=None
         r.stop(); r.connected=False
     async def close(self,app):
         for r in self.world.robots.values(): await self.stop_rover(r)

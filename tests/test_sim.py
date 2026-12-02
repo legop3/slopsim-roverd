@@ -59,6 +59,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(r.body,body)
         self.assertEqual(w.object_bodies[0],obj)
         self.assertEqual(len(w.object_bodies),2)
+    def test_spatial_audio(self):
+        import numpy as np
+        from audio import mix,SAMPLES
+        a=Rover(dict(name="speaker"),[0,0,0])
+        b=Rover(dict(name="listener"),[1,0,0])
+        a.audio_frame=np.full(SAMPLES,1000,dtype=np.int16);a.audio_time=10
+        self.assertEqual(np.frombuffer(mix(b,[a,b],10),dtype="<i2")[0],250)
+        self.assertEqual(np.frombuffer(mix(b,[a,b],11),dtype="<i2")[0],0)
+        self.assertEqual(np.frombuffer(mix(a,[a],10),dtype="<i2")[0],0)
     def test_protocol(self):
         r=Rover(dict(name="test"))
         self.assertEqual(r.hello()["type"],"hello")

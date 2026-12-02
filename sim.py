@@ -3,6 +3,7 @@ import math, os, pkgutil, logging, tempfile, struct, zlib
 import pybullet as p
 import numpy as np
 from assets import CAT, furnished
+from navigation import plan
 
 def box(x,y,w,d,h,color,z=None):
     return dict(x=x,y=y,w=w,d=d,h=h,color=color,z=h/2 if z is None else z)
@@ -76,7 +77,7 @@ class World:
         col=p.createCollisionShapeArray(shapeTypes=types,halfExtents=half,radii=radii,lengths=lengths,collisionFramePositions=positions,collisionFrameOrientations=orientations,physicsClientId=c)
         vis=p.createVisualShapeArray(shapeTypes=types,halfExtents=half,radii=radii,lengths=lengths,visualFramePositions=positions,visualFrameOrientations=orientations,rgbaColors=[rgba(v["color"]) for v in parts],physicsClientId=c)
         body=p.createMultiBody(o.get("mass",0),col,vis,[o["x"],o["y"],o["z"]],p.getQuaternionFromEuler([0,0,o.get("yaw",0)]),physicsClientId=c)
-        p.changeDynamics(body,-1,lateralFriction=.6,restitution=.2,physicsClientId=c)
+        p.changeDynamics(body,-1,lateralFriction=o.get("friction",.6),restitution=o.get("restitution",.2),physicsClientId=c)
         return body
     def poses(self):
         return [list(p.getBasePositionAndOrientation(b,physicsClientId=self.client)) for b in self.object_bodies]
@@ -86,7 +87,7 @@ class World:
         col=p.createCollisionShape(p.GEOM_BOX,halfExtents=half,physicsClientId=c)
         vis=p.createVisualShape(p.GEOM_BOX,halfExtents=half,rgbaColor=rgba(o["color"]),physicsClientId=c)
         body=p.createMultiBody(o.get("mass",0),col,vis,[o["x"],o["y"],o["z"]],p.getQuaternionFromEuler([0,0,o.get("yaw",0)]),physicsClientId=c)
-        p.changeDynamics(body,-1,lateralFriction=.65,restitution=.08,physicsClientId=c)
+        p.changeDynamics(body,-1,lateralFriction=o.get("friction",.65),restitution=o.get("restitution",.08),physicsClientId=c)
         if o["w"]==40 and o["d"]==40:
             # Procedural wood-grain texture; no external assets.
             size=256
@@ -120,6 +121,23 @@ class World:
     def step(self):
         c=self.client
         for r in self.robots.values():
+            if r.seeking and not r.undock:
+                r.nav_tick=getattr(r,"nav_tick",0)+1
+                if r.nav_tick%120==1 or not hasattr(r,"nav_path"):
+                    docks=self.layout["docks"]
+                    if docks:
+                        dock=min(docks,key=lambda d:math.hypot(r.x-d["x"],r.y-d["y"]))
+                        obs=[]
+                        for o,(pos,ori) in zip(self.layout["objects"],self.poses()):
+                            if o["h"]<.045: continue
+                            if not o.get("asset") and pos[2]-o["h"]/2>.20: continue
+                            obs.append((pos[0],pos[1],o["w"],o["d"],p.getEulerFromQuaternion(ori)[2]))
+                        for other in self.robots.values():
+                            if other is not r: obs.append((other.x,other.y,.36,.36,other.yaw))
+                        r.nav_path=plan((r.x,r.y),(dock["x"],dock["y"]),obs)
+                    else: r.nav_path=[]
+                while r.nav_path and math.dist((r.x,r.y),r.nav_path[0])<.12: r.nav_path.pop(0)
+            else: r.nav_tick=0; r.nav_path=[]
             r.control(self.layout["docks"])
             v=(r.left+r.right)/2000
             omega=(r.right-r.left)/1000/.28
@@ -137,6 +155,7 @@ class World:
             r.x,r.y=pos[:2]
             r.yaw=p.getEulerFromQuaternion(ori)[2]
             r.orientation=ori; r.z=pos[2]
+            r.imu=dict(orientation=list(p.getEulerFromQuaternion(ori)),angularVelocity=list(p.getBaseVelocity(r.body,physicsClientId=c)[1]))
             vel,ang=p.getBaseVelocity(r.body,physicsClientId=c)
             r.speed=(vel[0]*math.cos(r.yaw)+vel[1]*math.sin(r.yaw))*1000
             r.turn=ang[2]*140
@@ -154,6 +173,7 @@ class World:
             r.enc_right+=(r.speed+r.turn)/60*508.8/(math.pi*72)
             r.sensor_tick+=1
             if r.sensor_tick%3==0: self.sense(r,pos[2])
+            if r.sensor_tick%12==0: self.scan(r)
     def sense(self,r,z):
         starts=[]; ends=[]
         keys=["left","frontLeft","centerLeft","centerRight","frontRight","right"]
@@ -168,14 +188,24 @@ class World:
         r.proximity={k:round(4095*(1-h[2])**2) if h[0]>=0 else 0 for k,h in zip(keys,hits[:6])}
         r.cliffs={k:h[0]<0 or h[2]>.7 for k,h in zip(("Left","FrontLeft","FrontRight","Right"),hits[6:])}
         r.z=z
+    def scan(self,r):
+        starts=[]; ends=[]
+        for i in range(72):
+            a=r.yaw+i*math.tau/72; dx,dy=math.cos(a),math.sin(a)
+            starts.append([r.x+.19*dx,r.y+.19*dy,r.z+.06])
+            ends.append([r.x+5*dx,r.y+5*dy,r.z+.06])
+        hits=p.rayTestBatch(starts,ends,physicsClientId=self.client)
+        r.lidar=[round(.19+4.81*h[2],3) for h in hits]
     def frame(self,r):
         w,h=r.cfg["width"],r.cfg["height"]
-        a=r.yaw; t=math.radians(r.tilt)
-        eye=[r.x+.19*math.cos(a),r.y+.19*math.sin(a),getattr(r,"z",.08)+.11]
-        target=[eye[0]+math.cos(a)*math.cos(t),eye[1]+math.sin(a)*math.cos(t),eye[2]+math.sin(t)]
-        return self.render(eye,target,[0,0,1],w,h,r.cfg["fov"],r.light)
+        t=math.radians(r.tilt)
+        rot=np.asarray(p.getMatrixFromQuaternion(r.orientation)).reshape(3,3)
+        eye=np.array([r.x,r.y,r.z])+rot@np.array([.19,0,.11])
+        target=eye+rot@np.array([math.cos(t),0,math.sin(t)])
+        up=rot@np.array([-math.sin(t),0,math.cos(t)])
+        return self.render(eye.tolist(),target.tolist(),up.tolist(),w,h,r.cfg["fov"],r.light)
     def render(self,eye,target,up,w,h,fov,light=False):
         view=p.computeViewMatrix(eye,target,up)
         proj=p.computeProjectionMatrixFOV(fov,w/h,.025,50)
-        _,_,pixels,_,_=p.getCameraImage(w,h,view,proj,renderer=self.renderer,lightDirection=[1,1,3],lightAmbientCoeff=.75 if light else .45,lightDiffuseCoeff=.75,shadow=int(self.plugin>=0),flags=p.ER_NO_SEGMENTATION_MASK,physicsClientId=self.client)
+        _,_,pixels,_,_=p.getCameraImage(w,h,view,proj,renderer=self.renderer,lightDirection=[1,1,3],lightAmbientCoeff=.75 if light else .15+.45*self.layout.get("daylight",1),lightDiffuseCoeff=.2+.55*self.layout.get("daylight",1),shadow=int(self.plugin>=0),flags=p.ER_NO_SEGMENTATION_MASK,physicsClientId=self.client)
         return np.asarray(pixels,dtype=np.uint8).reshape(h,w,4)[:,:,:3].copy()

@@ -20,6 +20,11 @@ class Tests(unittest.TestCase):
         self.assertGreater(len(CAT),30)
         w=World(dict(floor="#aaaaaa",objects=[instance("chair-oak",0,0),instance("ball-red",1,0)],docks=[]),rendering=False)
         self.assertEqual(len(w.poses()),2)
+    def test_navigation(self):
+        from navigation import plan
+        path=plan((-2,0),(2,0),[(0,0,.5,2,0)])
+        self.assertTrue(path)
+        self.assertTrue(any(abs(y)>1 for x,y in path))
     def test_protocol(self):
         r=Rover(dict(name="test"))
         self.assertEqual(r.hello()["type"],"hello")

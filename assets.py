@@ -28,6 +28,21 @@ asset("door","Architecture",0,[part(0,0,1,.85,.055,2,"#ad8562"),part(.32,-.055,1
 asset("window","Architecture",0,[part(0,0,1.5,1.2,.07,.9,"#9bc2d3"),part(0,0,1.5,.04,.09,.95,"#e8e8df"),part(0,0,1.5,1.23,.09,.04,"#e8e8df")])
 asset("box","Props",.35,[part(0,0,.16,.4,.32,.32,"#b28a54"),part(0,0,.322,.06,.32,.004,"#e0bd85")])
 asset("cone","Props",.4,[part(0,0,.025,.32,.32,.05,"#34383b"),part(0,0,.18,.2,.2,.3,"#f28b29","cylinder")])
+# Additional reusable room, workshop and outdoor pieces.
+asset("toilet","Bathroom",0,[part(0,0,.19,.33,.48,.38,"#eeeef0","cylinder"),part(0,.18,.49,.36,.21,.52,"#eeeef0"),part(0,-.035,.42,.39,.49,.09,"#ffffff")])
+asset("sink","Bathroom",0,[part(0,0,.4,.35,.31,.8,"#e3e5e5"),part(0,0,.83,.65,.47,.12,"#ffffff"),part(0,.16,.98,.035,.035,.19,"#acb6bd")])
+asset("bathtub","Bathroom",0,[part(0,0,.12,1.6,.7,.24,"#eeeeee"),part(0,-.32,.36,1.6,.06,.48,"#f9f9f9"),part(0,.32,.36,1.6,.06,.48,"#f9f9f9"),part(-.77,0,.36,.06,.64,.48,"#f9f9f9"),part(.77,0,.36,.06,.64,.48,"#f9f9f9")])
+asset("workbench","Workshop",0,[part(0,0,.9,1.6,.65,.1,"#99704c"),part(0,0,.3,1.5,.55,.06,"#777d80")]+[part(x,y,.42,.09,.09,.84,"#53595b") for x in (-.7,.7) for y in (-.25,.25)])
+asset("toolbox","Workshop",3,[part(0,0,.15,.48,.29,.3,"#a34232"),part(0,0,.32,.18,.06,.07,"#343638")])
+asset("tire","Workshop",5,[part(0,0,.12,.48,.48,.24,"#252629","cylinder")])
+asset("pallet","Workshop",8,[part(x,0,.045,.1,.8,.09,"#9b7952") for x in (-.4,0,.4)]+[part(0,y,.11,1,.11,.04,"#b29167") for y in (-.32,-.16,0,.16,.32)])
+asset("fence","Outdoor",0,[part(x,0,.55,.08,.08,1.1,"#a48762") for x in (-.95,.95)]+[part(0,0,z,2,.06,.09,"#a48762") for z in (.35,.85)]+[part(x,0,.57,.1,.05,.9,"#bfa17a") for x in [-.8,-.6,-.4,-.2,0,.2,.4,.6,.8]])
+asset("patio-table","Outdoor",0,[part(0,0,.72,.85,.85,.06,"#8f999c","cylinder"),part(0,0,.34,.09,.09,.68,"#606a70","cylinder"),part(0,0,.035,.48,.48,.07,"#606a70","cylinder")])
+asset("traffic-barrier","Workshop",2,[part(0,0,.4,1,.07,.25,"#e9a641"),part(-.4,0,.2,.06,.4,.4,"#34383a"),part(.4,0,.2,.06,.4,.4,"#34383a")])
+for i,c in enumerate(("#eee4cc","#a6b6c5","#9eae94","#d3a5a0","#775d4c","#555c69","#dedede","#c1a46b")):
+    asset("storage-bin-"+str(i+1),"Props",.7,[part(0,0,.14,.42,.32,.28,c),part(0,0,.29,.44,.34,.025,"#555b61")])
+    asset("floor-tile-"+str(i+1),"Architecture",0,[part(0,0,.006,1,1,.012,c)])
+    asset("bollard-"+str(i+1),"Outdoor",0,[part(0,0,.35,.12,.12,.7,c,"cylinder"),part(0,0,.7,.13,.13,.04,"#eee7b3","cylinder")])
 def instance(id,x,y,yaw=0,mass=None):
     a=CAT[id]; parts=a["parts"]
     return dict(asset=id,name=id,x=x,y=y,z=0,w=max(abs(p["x"])*2+p["w"] for p in parts),d=max(abs(p["y"])*2+p["d"] for p in parts),h=max(p["z"]+p["h"]/2 for p in parts),yaw=yaw,color=parts[0]["color"],mass=a["mass"] if mass is None else mass)
@@ -50,6 +65,6 @@ def furnished():
         ("table-walnut",3,-2.1,0,0),("chair-oak",3,-1.4,math.pi,4),("chair-oak",3,-2.85,0,4),
         ("washer",6.4,3.8,math.pi/2,0),("shelf-black",6.4,1.7,math.pi/2,0),("box",4,3,0,.35),
         ("crate-blue",5,2,0,2),("ball-red",1.8,1.8,0,.18),("bench",0,6.3,0,0),
-        ("tree",-5.5,7.5,0,0),("tree",5.5,7.5,0,0),("plant",5.8,-1,0,3)
+        ("tree",-5.5,7.5,0,0),("tree",5.5,7.5,0,0),("plant",5.8,-1,0,3),("workbench",4,4.5,0,0),("toolbox",4,3.8,0,3),("pallet",5,3.8,0,8),("patio-table",2,6.5,0,0),("fence",-4,9,0,0),("fence",-2,9,0,0),("fence",0,9,0,0),("fence",2,9,0,0),("fence",4,9,0,0)
     ]: objects.append(instance(id,x,y,a,m))
     return dict(floor="#c4ad90",objects=objects,docks=[dict(x=-6.4,y=-.5,yaw=0),dict(x=6.4,y=.5,yaw=math.pi)])

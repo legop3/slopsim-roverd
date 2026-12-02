@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgl1 l
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY sim.py server.py assets.py render_worker.py /app/
+COPY sim.py server.py assets.py render_worker.py navigation.py /app/
 COPY web /app/web
 COPY --from=frontend /build/node_modules/three /app/web/vendor/three
 RUN useradd -u 10001 -m sim && mkdir /data && chown sim:sim /data

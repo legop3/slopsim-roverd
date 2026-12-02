@@ -35,11 +35,14 @@ def layout_validate(l):
     def color(v):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}",v): raise ValueError("Invalid color")
     color(l["floor"])
+    number(l.get("daylight",1),0,1)
     for o in l["objects"]:
         for k in ("x","y","z"): number(o[k],-20,20)
         for k in ("w","d","h"): number(o[k],.01,40)
         color(o["color"])
         number(o.get("mass",0),0,100)
+        number(o.get("friction",.6),0,2)
+        number(o.get("restitution",.2),0,1)
         number(o.get("yaw",0),-100,100)
         if o.get("asset") and o["asset"] not in CAT: raise ValueError("Unknown asset")
     for d in l["docks"]:
@@ -73,7 +76,11 @@ class Rover:
         else:
             self.docked=False
             if self.seeking and nearest:
-                angle=math.atan2(nearest["y"]-self.y,nearest["x"]-self.x)
+                path=getattr(self,"nav_path",None)
+                if path is not None and not path:
+                    self.stop(); return
+                tx,ty=path[0] if path else (nearest["x"],nearest["y"])
+                angle=math.atan2(ty-self.y,tx-self.x)
                 err=math.atan2(math.sin(angle-self.yaw),math.cos(angle-self.yaw))
                 v=min(120,dist*350) if abs(err)<.35 else 0
                 turn=clamp(err*130,-100,100)
@@ -118,7 +125,7 @@ class Rover:
         elif t=="tts": self.last_tts=m["tts"]["text"]
         else: raise ValueError("Unsupported command: "+t)
     def public(self):
-        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
+        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,z=getattr(self,"z",.08),orientation=getattr(self,"orientation",[0,0,0,1]),imu=getattr(self,"imu",None),lidar=getattr(self,"lidar",[]),navPath=getattr(self,"nav_path",[]),actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
 
 class Simulation:
     def __init__(self):
@@ -227,6 +234,10 @@ def make_app():
     routes=web.RouteTableDef()
     @routes.get("/")
     async def index(req): return web.FileResponse(pathlib.Path(__file__).parent/"web/index.html")
+    @routes.get("/api/backup")
+    async def backup(req):
+        sim.save()
+        return web.FileResponse(PATH,headers={"Content-Disposition":"attachment; filename=slopsim-backup.json"})
     @routes.get("/health")
     async def health(req): return web.json_response(dict(ok=True))
     @routes.get("/api/state")
@@ -294,6 +305,22 @@ def make_app():
         target=DATA/"worlds"/(name+".json")
         if not target.exists(): raise web.HTTPNotFound()
         return web.json_response(json.loads(target.read_text()))
+    @routes.post("/api/objects/{index}/action")
+    async def object_action(req):
+        try:
+            i=int(req.match_info["index"])
+            if i<0: raise ValueError("Invalid object")
+            o=sim.world.layout["objects"][i]
+            if o.get("asset")!="door": raise ValueError("Object is not a door")
+            from sim import p
+            # Pivot about the left edge, maintaining the hinge position.
+            a=o.get("yaw",0); delta=-math.pi/2 if o.get("open",False) else math.pi/2
+            hx=o["x"]-.425*math.cos(a); hy=o["y"]-.425*math.sin(a)
+            a+=delta; o.update(x=hx+.425*math.cos(a),y=hy+.425*math.sin(a),yaw=a,open=not o.get("open",False))
+            p.resetBasePositionAndOrientation(sim.world.object_bodies[i],[o["x"],o["y"],o["z"]],p.getQuaternionFromEuler([0,0,a]),physicsClientId=sim.world.client)
+            sim.revision+=1; sim.save()
+            return web.json_response(o)
+        except (ValueError,IndexError) as e: raise web.HTTPBadRequest(text=str(e))
     @routes.get("/api/world/default")
     async def default_world(req): return web.json_response(house())
     @routes.put("/api/world")

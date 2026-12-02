@@ -112,6 +112,8 @@ class World:
         r.orientation=p.getQuaternionFromEuler([0,0,r.yaw]); r.z=.08
         r.proximity={}; r.cliffs={}; r.bump_left=r.bump_right=False
         r.enc_left=r.enc_right=0.; r.distance=r.angle=0.; r.sensor_tick=0
+        r.cliff_signals={}; r.wheel_drops={}; r.ir={}; r.wheel_current=(0,0)
+        r.temperature=getattr(r,"temperature",23.)
     def add(self,r):
         self.robots[r.cfg["name"]]=r
         self.spawn(r)
@@ -155,7 +157,6 @@ class World:
             r.x,r.y=pos[:2]
             r.yaw=p.getEulerFromQuaternion(ori)[2]
             r.orientation=ori; r.z=pos[2]
-            r.imu=dict(orientation=list(p.getEulerFromQuaternion(ori)),angularVelocity=list(p.getBaseVelocity(r.body,physicsClientId=c)[1]))
             vel,ang=p.getBaseVelocity(r.body,physicsClientId=c)
             r.speed=(vel[0]*math.cos(r.yaw)+vel[1]*math.sin(r.yaw))*1000
             r.turn=ang[2]*140
@@ -168,12 +169,16 @@ class World:
                 r.bump_left |= side>=-.035
                 r.bump_right |= side<=.035
             r.bump=r.bump_left or r.bump_right
+            # Motor load is estimated from commanded versus measured speed.
+            def motor(target,actual):
+                return min(1200,abs(target)*.45+abs(target-actual)*3) if abs(target)>1 else 0
+            r.wheel_current=(motor(r.left,r.speed-r.turn),motor(r.right,r.speed+r.turn))
+            r.temperature+=(23+sum(r.wheel_current)*.009-r.temperature)/3600
             r.distance+=r.speed/60; r.angle+=math.degrees(ang[2])/60
             r.enc_left+=(r.speed-r.turn)/60*508.8/(math.pi*72)
             r.enc_right+=(r.speed+r.turn)/60*508.8/(math.pi*72)
             r.sensor_tick+=1
             if r.sensor_tick%3==0: self.sense(r,pos[2])
-            if r.sensor_tick%12==0: self.scan(r)
     def sense(self,r,z):
         starts=[]; ends=[]
         keys=["left","frontLeft","centerLeft","centerRight","frontRight","right"]
@@ -184,18 +189,36 @@ class World:
         for deg in (95,35,-35,-95):
             a=r.yaw+math.radians(deg); x=r.x+.185*math.cos(a); y=r.y+.185*math.sin(a)
             starts.append([x,y,z+.02]); ends.append([x,y,z-.24])
+        # Additional downward rays at the two wheel contact positions.
+        for side in (1,-1):
+            x=r.x-side*.14*math.sin(r.yaw); y=r.y+side*.14*math.cos(r.yaw)
+            starts.append([x,y,z-.076]); ends.append([x,y,z-.24])
         hits=p.rayTestBatch(starts,ends,physicsClientId=self.client)
         r.proximity={k:round(4095*(1-h[2])**2) if h[0]>=0 else 0 for k,h in zip(keys,hits[:6])}
-        r.cliffs={k:h[0]<0 or h[2]>.7 for k,h in zip(("Left","FrontLeft","FrontRight","Right"),hits[6:])}
+        r.cliffs={k:h[0]<0 or h[2]>.7 for k,h in zip(("Left","FrontLeft","FrontRight","Right"),hits[6:10])}
+        r.cliff_signals={k:round(4095*(1-h[2])**2) if h[0]>=0 and h[0]!=r.body else 0 for k,h in zip(("Left","FrontLeft","FrontRight","Right"),hits[6:10])}
+        r.wheel_drops={k:h[0]<0 or h[0]==r.body or h[2]>.45 for k,h in zip(("wheelDropLeft","wheelDropRight"),hits[10:])}
+        # Dock IR: directional beacon geometry, with line-of-sight occlusion.
+        r.ir={"infraredCharacterOmni":0,"infraredCharacterLeft":0,"infraredCharacterRight":0}
+        for d in sorted(self.layout["docks"],key=lambda d:math.hypot(r.x-d["x"],r.y-d["y"])):
+            dx,dy=r.x-d["x"],r.y-d["y"]; dist=math.hypot(dx,dy)
+            if dist>2: continue
+            a=d["yaw"]; front=dx*math.cos(a)+dy*math.sin(a); side=-dx*math.sin(a)+dy*math.cos(a)
+            if dist>.45 and (front<0 or abs(side)>front*.7): continue
+            if dist>.45:
+                ux,uy=dx/dist,dy/dist
+                hit=p.rayTest([r.x-.19*ux,r.y-.19*uy,z],[d["x"],d["y"],z],physicsClientId=self.client)[0]
+                if hit[0]>=0 and hit[2]<.95: continue
+            force=dist<.45
+            green=front>=0 and side>=-.12; red=front>=0 and side<=.12
+            code=(160+int(force)+4*int(green)+8*int(red)) if force or green or red else 0
+            r.ir["infraredCharacterOmni"]=code
+            bearing=math.atan2(-dy,-dx)-r.yaw; bearing=math.atan2(math.sin(bearing),math.cos(bearing))
+            if abs(bearing)<1.5:
+                if bearing>=-.3:r.ir["infraredCharacterLeft"]=code
+                if bearing<=.3:r.ir["infraredCharacterRight"]=code
+            break
         r.z=z
-    def scan(self,r):
-        starts=[]; ends=[]
-        for i in range(72):
-            a=r.yaw+i*math.tau/72; dx,dy=math.cos(a),math.sin(a)
-            starts.append([r.x+.19*dx,r.y+.19*dy,r.z+.06])
-            ends.append([r.x+5*dx,r.y+5*dy,r.z+.06])
-        hits=p.rayTestBatch(starts,ends,physicsClientId=self.client)
-        r.lidar=[round(.19+4.81*h[2],3) for h in hits]
     def frame(self,r):
         w,h=r.cfg["width"],r.cfg["height"]
         t=math.radians(r.tilt)

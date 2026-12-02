@@ -25,6 +25,22 @@ class Tests(unittest.TestCase):
         path=plan((-2,0),(2,0),[(0,0,.5,2,0)])
         self.assertTrue(path)
         self.assertTrue(any(abs(y)>1 for x,y in path))
+    def test_mrr_sensor_snapshot(self):
+        from sensors import snapshot
+        r=Rover(dict(name="sensor-test"))
+        r.distance=12.5; r.angle=3
+        r.cliffs={"Left":False}; r.cliff_signals={"Left":900}
+        r.proximity={"right":1024}; r.wheel_current=(900,100)
+        s=snapshot(r)
+        self.assertEqual(s["distanceMm"],12.5)
+        self.assertEqual(s["cliffLeftSignal"],900)
+        self.assertTrue(s["wheelOvercurrents"]["leftWheel"])
+        self.assertNotIn("lidar",s)
+        self.assertNotIn("imu",s)
+        self.assertNotIn("dirtDetect",s)
+        self.assertEqual(r.distance,12.5)
+        r.sensors()
+        self.assertEqual(r.distance,0)
     def test_protocol(self):
         r=Rover(dict(name="test"))
         self.assertEqual(r.hello()["type"],"hello")

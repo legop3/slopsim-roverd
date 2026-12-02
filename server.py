@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 from aiohttp import web, ClientSession, WSMsgType
 from sim import World, house, clamp
 from assets import CAT, instance
+from sensors import snapshot
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing
 from render_worker import render
@@ -85,7 +86,9 @@ class Rover:
                 v=min(120,dist*350) if abs(err)<.35 else 0
                 turn=clamp(err*130,-100,100)
                 self.left=v-turn; self.right=v+turn
-        self.battery=clamp(self.battery+(0.10 if self.docked else -(.012+abs(self.left+self.right)*.00006))/60,0,100)
+        # Integrate the same current reported in telemetry (3000 mAh pack).
+        amps_ma=500 if self.docked and self.battery<100 else 0 if self.docked else -150-sum(getattr(self,"wheel_current",(0,0)))
+        self.battery=clamp(self.battery+amps_ma/3000*100/3600/60,0,100)
         if self.battery<=0 and not self.docked: self.stop(); self.seeking=False
     def hello(self):
         c=self.cfg; base=f'rtsp://{c["server"]}:{c["rtspPort"]}/{c["name"]}'
@@ -94,7 +97,7 @@ class Rover:
         phase="undocking" if self.undock else "charging" if self.docked and self.battery<100 else "docked" if self.docked else "assisting" if self.assist else "seeking" if self.seeking else "idle"
         return dict(type="roverState",state=dict(drivingMode=not(self.docked or self.seeking),dockAssist=self.assist,docking=self.seeking,docked=self.docked,battery=dict(percent=round(self.battery),charging=self.docked and self.battery<100,low=self.battery<=10,critical=self.battery<=2,needsCharge=self.battery<=10),headlightOn=self.light,laserOn=None,dockingStatus=dict(phase=phase,movementLocked=bool(self.docked or self.undock or self.seeking),cameraLocked=bool(self.assist),error=None)))
     def sensors(self):
-        return dict(type="sensor",ts=int(time.time()*1000),sensors=dict(bumpsAndWheelDrops=dict(bumpLeft=self.bump_left,bumpRight=self.bump_right,wheelDropLeft=False,wheelDropRight=False),**{"cliff"+k:v for k,v in self.cliffs.items()},lightBumper={k:v>500 for k,v in self.proximity.items()},**{"lightBump"+k[0].upper()+k[1:]+"Signal":v for k,v in self.proximity.items()},encoderCountsLeft=(round(self.enc_left)+32768)%65536-32768,encoderCountsRight=(round(self.enc_right)+32768)%65536-32768,requestedLeftVelocity=round(self.left),requestedRightVelocity=round(self.right),voltageMv=round(11500+self.battery*25),currentMa=500 if self.docked and self.battery<100 else -150,batteryChargeMah=round(self.battery*30),batteryCapacityMah=3000,chargingSources=dict(homeBase=self.docked,internalCharger=False,raw=2 if self.docked else 0),wheelSpeedsMmPerSecond=dict(left=round(self.speed-self.turn),right=round(self.speed+self.turn),center=round(self.speed))))
+        return dict(type="sensor",ts=int(time.time()*1000),sensors=snapshot(self,consume=True))
     def command(self,m):
         t=m["type"]
         if self.undock: raise ValueError("Undock in progress")
@@ -125,7 +128,7 @@ class Rover:
         elif t=="tts": self.last_tts=m["tts"]["text"]
         else: raise ValueError("Unsupported command: "+t)
     def public(self):
-        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,z=getattr(self,"z",.08),orientation=getattr(self,"orientation",[0,0,0,1]),imu=getattr(self,"imu",None),lidar=getattr(self,"lidar",[]),navPath=getattr(self,"nav_path",[]),actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
+        return dict(config=self.cfg,x=self.x,y=self.y,yaw=self.yaw,connected=self.connected,media=self.media,battery=round(self.battery),docked=self.docked,light=self.light,tilt=self.tilt,lastTts=self.last_tts,z=getattr(self,"z",.08),orientation=getattr(self,"orientation",[0,0,0,1]),sensors=snapshot(self),navPath=getattr(self,"nav_path",[]),actualFps=round(self.actual_fps,1),renderMs=round(self.render_ms,1),proximity=self.proximity,cliffs=self.cliffs)
 
 class Simulation:
     def __init__(self):

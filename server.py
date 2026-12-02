@@ -3,6 +3,9 @@ from urllib.parse import urlsplit
 from aiohttp import web, ClientSession, WSMsgType
 from sim import World, house, clamp
 from assets import CAT, instance
+from concurrent.futures import ProcessPoolExecutor
+import multiprocessing
+from render_worker import render
 
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("slopsim")
@@ -120,15 +123,16 @@ class Rover:
 class Simulation:
     def __init__(self):
         saved=json.loads(PATH.read_text()) if PATH.exists() else {}
-        self.world=World(layout_validate(saved.get("layout",house())))
+        self.world=World(layout_validate(saved.get("layout",house())),rendering=False)
         for item in saved.get("rovers",[]):
             r=Rover(item["config"],item["pose"]); r.battery=item.get("battery",100); self.world.add(r)
-        self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0; self.paused=False; self.speed_factor=1; self.revision=0
+        self.session=None; self.tasks=[]; self.overview=None; self.overview_time=0; self.paused=False; self.speed_factor=1; self.revision=0; self.render_pool=None; self.render_lock=asyncio.Lock(); self.render_backend='Starting renderer'
     def save(self):
         doc=dict(layout=self.world.layout,rovers=[dict(config=r.cfg,pose=[r.x,r.y,r.yaw],battery=r.battery) for r in self.world.robots.values()])
         tmp=PATH.with_suffix(".tmp"); tmp.write_text(json.dumps(doc,indent=2)); tmp.replace(PATH)
     async def start(self,app):
         self.session=ClientSession()
+        self.render_pool=ProcessPoolExecutor(max_workers=1,mp_context=multiprocessing.get_context('spawn'))
         self.tasks=[asyncio.create_task(self.physics())]
         for r in self.world.robots.values(): self.start_rover(r)
     def start_rover(self,r):
@@ -145,6 +149,14 @@ class Simulation:
         for t in self.tasks: t.cancel()
         await asyncio.gather(*self.tasks,return_exceptions=True)
         self.save(); await self.session.close()
+        if self.render_pool: self.render_pool.shutdown(wait=False,cancel_futures=True)
+    async def frame(self,name):
+        # Only one pending render is submitted; snapshot after acquiring the lock.
+        async with self.render_lock:
+            snapshot=(self.revision,self.world.layout,self.world.poses(),{n:dict(config=r.cfg,x=r.x,y=r.y,z=r.z,yaw=r.yaw,orientation=r.orientation,tilt=r.tilt,light=r.light) for n,r in self.world.robots.items()})
+            frame,backend=await asyncio.get_running_loop().run_in_executor(self.render_pool,render,snapshot,name)
+            self.render_backend=backend
+            return frame
     async def physics(self):
         last=time.monotonic(); accumulator=0; saved=last
         while True:
@@ -191,7 +203,7 @@ class Simulation:
                 proc=await asyncio.create_subprocess_exec("ffmpeg","-nostdin","-hide_banner","-loglevel","error","-f","rawvideo","-pix_fmt","rgb24","-s",f'{c["width"]}x{c["height"]}',"-r",str(c["fps"]),"-i","pipe:0","-an","-c:v","libx264","-threads","2","-preset","ultrafast","-tune","zerolatency","-pix_fmt","yuv420p","-g",str(c["fps"]),"-f","rtsp","-rtsp_transport","tcp",url,stdin=asyncio.subprocess.PIPE)
                 while proc.returncode is None:
                     start=time.monotonic()
-                    frame=self.world.frame(r)
+                    frame=await self.frame(c['name'])
                     r.latest_frame=frame
                     r.render_ms=(time.monotonic()-start)*1000
                     proc.stdin.write(frame.tobytes())
@@ -218,7 +230,7 @@ def make_app():
     @routes.get("/health")
     async def health(req): return web.json_response(dict(ok=True))
     @routes.get("/api/state")
-    async def state(req): return web.json_response(dict(renderer=sim.world.renderer_name,layout=sim.world.layout,revision=sim.revision,paused=sim.paused,speed=sim.speed_factor,poses=sim.world.poses(),rovers=[r.public() for r in sim.world.robots.values()]))
+    async def state(req): return web.json_response(dict(renderer=sim.render_backend,layout=sim.world.layout,revision=sim.revision,paused=sim.paused,speed=sim.speed_factor,poses=sim.world.poses(),rovers=[r.public() for r in sim.world.robots.values()]))
     @routes.post("/api/rovers")
     async def add(req):
         try:
@@ -297,10 +309,10 @@ def make_app():
         name=req.match_info["name"]
         if name=="overview":
             if sim.overview is None or time.monotonic()-sim.overview_time>2:
-                sim.overview=sim.world.render([10,-12,14],[0,0,0],[0,0,1],640,360,55); sim.overview_time=time.monotonic()
+                sim.overview=await sim.frame("overview"); sim.overview_time=time.monotonic()
             a=sim.overview
         elif name in sim.world.robots:
-            r=sim.world.robots[name]; a=r.latest_frame if r.latest_frame is not None else sim.world.frame(r)
+            r=sim.world.robots[name]; a=r.latest_frame if r.latest_frame is not None else await sim.frame(name)
         else: raise web.HTTPNotFound()
         h,w,_=a.shape; stride=(w*3+3)&~3
         pixels=b"".join(row[:,::-1].tobytes()+b"\0"*(stride-w*3) for row in a[::-1])

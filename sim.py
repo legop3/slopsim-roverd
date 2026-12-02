@@ -35,13 +35,13 @@ def rgba(s):
 def clamp(v,a,b): return max(a,min(b,v))
 
 class World:
-    def __init__(self, layout):
+    def __init__(self, layout, rendering=True):
         self.client=p.connect(p.DIRECT)
         self.layout=layout
         self.object_bodies=[]
         self.renderer=p.ER_TINY_RENDERER
         self.plugin=-1
-        if os.getenv('SIM_RENDERER','auto')!='tiny':
+        if rendering and os.getenv('SIM_RENDERER','auto')!='tiny':
             try:
                 loader=pkgutil.get_loader('eglRenderer')
                 if loader: self.plugin=p.loadPlugin(loader.get_filename(),'_eglRendererPlugin',physicsClientId=self.client)
@@ -108,6 +108,7 @@ class World:
         front=p.createVisualShape(p.GEOM_BOX,halfExtents=[.035,.075,.035],rgbaColor=[.08,.09,.1,1],physicsClientId=c)
         r.body=p.createMultiBody(baseMass=2,baseCollisionShapeIndex=col,baseVisualShapeIndex=vis,basePosition=[r.x,r.y,.08],baseOrientation=p.getQuaternionFromEuler([0,0,r.yaw]),linkMasses=[0],linkCollisionShapeIndices=[-1],linkVisualShapeIndices=[front],linkPositions=[[.16,0,.055]],linkOrientations=[[0,0,0,1]],linkInertialFramePositions=[[0,0,0]],linkInertialFrameOrientations=[[0,0,0,1]],linkParentIndices=[0],linkJointTypes=[p.JOINT_FIXED],linkJointAxis=[[0,0,1]],physicsClientId=c)
         p.changeDynamics(r.body,-1,lateralFriction=.12,linearDamping=.15,angularDamping=.15,restitution=.05,physicsClientId=c)
+        r.orientation=p.getQuaternionFromEuler([0,0,r.yaw]); r.z=.08
         r.proximity={}; r.cliffs={}; r.bump_left=r.bump_right=False
         r.enc_left=r.enc_right=0.; r.distance=r.angle=0.; r.sensor_tick=0
     def add(self,r):
@@ -135,6 +136,7 @@ class World:
             pos,ori=p.getBasePositionAndOrientation(r.body,physicsClientId=c)
             r.x,r.y=pos[:2]
             r.yaw=p.getEulerFromQuaternion(ori)[2]
+            r.orientation=ori; r.z=pos[2]
             vel,ang=p.getBaseVelocity(r.body,physicsClientId=c)
             r.speed=(vel[0]*math.cos(r.yaw)+vel[1]*math.sin(r.yaw))*1000
             r.turn=ang[2]*140

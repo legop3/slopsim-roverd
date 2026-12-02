@@ -15,6 +15,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(a.cliffs),4)
         self.assertGreater(a.enc_left,0)
         self.assertEqual(w.frame(a).shape,(180,320,3))
+    def test_compound_assets(self):
+        from assets import CAT, instance
+        self.assertGreater(len(CAT),30)
+        w=World(dict(floor="#aaaaaa",objects=[instance("chair-oak",0,0),instance("ball-red",1,0)],docks=[]),rendering=False)
+        self.assertEqual(len(w.poses()),2)
     def test_protocol(self):
         r=Rover(dict(name="test"))
         self.assertEqual(r.hello()["type"],"hello")

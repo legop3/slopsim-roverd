@@ -36,7 +36,7 @@ async function apply(){await api('/api/world','PUT',layout);dirty=false;$('dirty
 $('save').onclick=()=>run(apply);$('house').onclick=()=>run(async()=>{checkpoint();layout=await api('/api/world/default');selected=-1;rebuild()});
 $('undo').onclick=()=>{if(!history.length)return;future.push(clone(layout));layout=history.pop();selected=-1;mark();rebuild()};$('redo').onclick=()=>{if(!future.length)return;history.push(clone(layout));layout=future.pop();selected=-1;mark();rebuild()};
 $('delete').onclick=()=>{if(selected<0)return;checkpoint();layout.objects.splice(selected,1);selected=-1;rebuild()};$('duplicate').onclick=()=>{if(selected<0)return;checkpoint();let o=clone(layout.objects[selected]);o.x+=.4;layout.objects.push(o);selected=layout.objects.length-1;rebuild()};
-document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>gizmo.setMode(b.dataset.mode));$('snap').onclick=()=>{snap=!snap;gizmo.setTranslationSnap(snap?.1:null);gizmo.setRotationSnap(snap?Math.PI/12:null);$('snap').textContent='Snap: '+(snap?'on':'off')};
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>gizmo.setMode(b.dataset.mode));$('snap').onclick=()=>{snap=!snap;gizmo.setTranslationSnap(snap ? .1 : null);gizmo.setRotationSnap(snap?Math.PI/12:null);$('snap').textContent='Snap: '+(snap?'on':'off')};
 $('top').onclick=()=>{camera.position.set(0,18,.001);orbit.target.set(0,0,0)};$('perspective').onclick=()=>{camera.position.set(10,13,15);orbit.target.set(0,0,0)};
 $('pause').onclick=()=>run(()=>api('/api/simulation','POST',{paused:!live.paused}));$('speed').onchange=()=>run(()=>api('/api/simulation','POST',{speed:Number($('speed').value)}));
 $('filter').oninput=list;$('search').oninput=assets;$('newrover').onclick=()=>roverEdit(null);

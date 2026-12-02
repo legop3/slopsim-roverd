@@ -288,6 +288,8 @@ def make_app():
                 if len(pose)!=3: raise ValueError("Invalid pose")
                 for x in pose: number(x,-20,20)
                 r=Rover(item["config"],pose); r.battery=number(item.get("battery",100),0,100)
+                speaker=item.get("speaker",{})
+                if speaker: r.command(dict(type="speaker",speaker=speaker))
                 if any(a.cfg["name"]==r.cfg["name"] for a in new): raise ValueError("Duplicate rover name")
                 new.append(r)
             for r in list(sim.world.robots.values()):
@@ -307,6 +309,9 @@ def make_app():
         return web.json_response(dict(ok=True))
     @routes.get("/health")
     async def health(req): return web.json_response(dict(ok=True))
+    @routes.get("/api/live")
+    async def live(req):
+        return web.json_response(dict(renderer=sim.render_backend,revision=sim.revision,paused=sim.paused,speed=sim.speed_factor,poses=sim.world.poses(),rovers=[r.public() for r in sim.world.robots.values()]))
     @routes.get("/api/state")
     async def state(req): return web.json_response(dict(renderer=sim.render_backend,layout=sim.world.layout,revision=sim.revision,paused=sim.paused,speed=sim.speed_factor,poses=sim.world.poses(),rovers=[r.public() for r in sim.world.robots.values()]))
     @routes.post("/api/rovers")
@@ -393,9 +398,19 @@ def make_app():
     @routes.put("/api/world")
     async def world(req):
         try:
-            layout=layout_validate(await req.json()); sim.world.layout=layout; sim.world.build(); sim.revision+=1; sim.save()
+            layout=layout_validate(await req.json()); sim.world.apply_layout(layout); sim.revision+=1; sim.save()
             return web.json_response(dict(ok=True))
         except (ValueError,KeyError,TypeError) as e: raise web.HTTPBadRequest(text=str(e))
+    @routes.post("/api/rovers/{name}/reset")
+    async def reset_rover(req):
+        r=sim.world.robots.get(req.match_info["name"])
+        if not r: raise web.HTTPNotFound()
+        r.stop(); r.assist=r.seeking=False; r.undock=None; r.battery=100
+        from sim import p
+        p.resetBasePositionAndOrientation(r.body,[r.x,r.y,.085 if r.cfg.get("physicalWheels") else .08],p.getQuaternionFromEuler([0,0,r.yaw]),physicsClientId=sim.world.client)
+        p.resetBaseVelocity(r.body,[0,0,0],[0,0,0],physicsClientId=sim.world.client)
+        sim.save()
+        return web.json_response(dict(ok=True))
     @routes.get("/api/view/{name}")
     async def view(req):
         # Portable uncompressed BMP, no image library needed.

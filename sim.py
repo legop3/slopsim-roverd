@@ -79,6 +79,23 @@ class World:
         body=p.createMultiBody(o.get("mass",0),col,vis,[o["x"],o["y"],o["z"]],p.getQuaternionFromEuler([0,0,o.get("yaw",0)]),physicsClientId=c)
         p.changeDynamics(body,-1,lateralFriction=o.get("friction",.6),restitution=o.get("restitution",.2),physicsClientId=c)
         return body
+    def apply_layout(self,layout):
+        """Retain rover bodies and unchanged objects across editor commits."""
+        old=self.layout
+        if old["floor"]!=layout["floor"] or old["docks"]!=layout["docks"]:
+            self.layout=layout
+            self.build()
+            return
+        # Match exact unchanged objects; only replace changed/removed instances.
+        remaining=list(zip(old["objects"],self.object_bodies))
+        bodies=[]
+        for obj in layout["objects"]:
+            match=next((i for i,(o,b) in enumerate(remaining) if o==obj),None)
+            if match is None: bodies.append(self.make_object(obj))
+            else: bodies.append(remaining.pop(match)[1])
+        for _,body in remaining: p.removeBody(body,physicsClientId=self.client)
+        self.layout=layout
+        self.object_bodies=bodies
     def poses(self):
         return [list(p.getBasePositionAndOrientation(b,physicsClientId=self.client)) for b in self.object_bodies]
     def make_box(self,o):

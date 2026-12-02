@@ -12,8 +12,7 @@ def render(snapshot,name):
         world=World(layout)
         revision=rev
     elif revision!=rev:
-        world.layout=layout
-        world.build()
+        world.apply_layout(layout)
         revision=rev
     names=set(rovers)
     for n in set(world.robots)-names: world.remove(n)

@@ -138,3 +138,7 @@ Work can overlap where dependencies permit. Every feature should include its UI/
 ## Definition of done
 
 All applicable unchecked items completed or explicitly agreed out of scope, acceptance criteria demonstrated, CI passing, real unmodified-MRR integration verified, performance and long-duration results recorded, and no known release-blocking defects. Link evidence (test names, commit, CI run, benchmark or documented manual procedure) when marking an item complete. Build success alone is not product completion.
+
+## Implementation log
+
+- Asset pipeline chunk: persistent self-contained GLB uploads, browser GLTFLoader and Godot GLTFDocument import, actual static triangle/dynamic convex collision shapes, content-addressed storage, portable version-1 JSON world packages embedding models, and model storage regression tests. Awaiting CI and visual round-trip validation; checklist remains unchecked until acceptance is demonstrated. External .gltf files, bundled licensed model library, asset thumbnails and full configuration backup are not included.

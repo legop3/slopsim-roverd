@@ -18,3 +18,7 @@ Select a rover and click Listen to rover to hear its live speaker stream plus sy
 ## Development roadmap
 
 See [ROADMAP.md](ROADMAP.md) for the tracked product completion checklist, acceptance criteria, and release requirements. Update the roadmap with each implementation change.
+
+### Importing models and portable worlds
+
+Use **Import GLB model** in the asset library. Export self-contained, uncompressed glTF 2.0 binary files from your modeling application (embedded textures, no external URIs, maximum 20 MiB). Models retain their embedded materials, are centered horizontally and grounded at their lowest point. Set mass to zero for static triangle collision geometry or positive for convex dynamic collisions. Models persist in the data volume. Export creates a versioned JSON world package with referenced GLB files embedded; Import restores those files and stages the layout for Apply scene. Older plain JSON worlds remain supported. The existing configuration backup does not yet include model files; preserve the Docker data volume as well.

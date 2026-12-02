@@ -2,6 +2,7 @@
 import asyncio,json,os,struct,time,logging
 import numpy as np
 from assets import CAT
+from modelstore import catalog_entries
 log=logging.getLogger("slopsim.render")
 class Renderer:
     def __init__(self):
@@ -56,7 +57,7 @@ class Renderer:
         try:
             await self.connect()
             request=dict(revision=revision,rovers=rovers,name=name,paused=paused,speed=speed)
-            if self.revision!=revision: request.update(layout=layout,catalog=CAT)
+            if self.revision!=revision: request.update(layout=layout,catalog={**CAT,**catalog_entries()})
             data=json.dumps(request,separators=(",",":"),allow_nan=False).encode()
             self.writer.write(struct.pack(">I",len(data))+data)
             await asyncio.wait_for(self.writer.drain(),5)

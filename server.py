@@ -6,6 +6,8 @@ from assets import CAT, instance
 from sensors import snapshot
 from audio import receive as receive_audio, publish as publish_audio, mix, SAMPLES, RATE
 from render_worker import Renderer
+import modelstore
+from modelstore import catalog_entries
 
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("slopsim")
@@ -48,7 +50,7 @@ def layout_validate(l):
         number(o.get("restitution",.2),0,1)
         number(o.get("yaw",0),-100,100)
         for k in ("sx","sy","sz"): number(o.get(k,1),.1,10)
-        if o.get("asset") and o["asset"] not in CAT: raise ValueError("Unknown asset")
+        if o.get("asset") and o["asset"] not in CAT and o["asset"] not in catalog_entries(): raise ValueError("Unknown asset")
     for d in l["docks"]:
         for k in ("x","y"): number(d[k],-19,19)
         number(d["yaw"],-100,100)
@@ -290,7 +292,7 @@ def encoder_args(c):
 
 def make_app():
     sim=Simulation()
-    app=web.Application(client_max_size=1024*1024)
+    app=web.Application(client_max_size=140*1024*1024)
     app.on_startup.append(sim.start); app.on_cleanup.append(sim.close)
     routes=web.RouteTableDef()
     @routes.get("/")
@@ -385,7 +387,29 @@ def make_app():
         return web.json_response(dict(ok=True))
     @routes.get("/api/assets")
     async def assets(req):
-        return web.json_response({k:{**a,"object":instance(k,0,0)} for k,a in CAT.items()})
+        return web.json_response({**{k:{**a,"object":instance(k,0,0)} for k,a in CAT.items()},**{k:{**a,"model":"/api/models/"+k} for k,a in catalog_entries().items()}})
+    @routes.post("/api/models")
+    async def upload_model(req):
+        try:
+            if req.content_length is None or req.content_length>modelstore.MAX_MODEL:raise ValueError("Model too large")
+            data=await req.read()
+            key=modelstore.register(data,req.query.get("name","Imported model"),json.loads(req.query["dimensions"]))
+            return web.json_response(dict(id=key))
+        except (ValueError,KeyError,TypeError) as e:raise web.HTTPBadRequest(text=str(e))
+    @routes.get("/api/models/{key}")
+    async def model(req):
+        try:path=modelstore.path_for(req.match_info["key"])
+        except ValueError:raise web.HTTPNotFound()
+        if not path.is_file():raise web.HTTPNotFound()
+        return web.FileResponse(path,headers={"Content-Type":"model/gltf-binary","Cache-Control":"public, max-age=31536000, immutable"})
+    @routes.post("/api/world/package/export")
+    async def export_package(req):
+        try:return web.json_response(modelstore.export_world(layout_validate(await req.json())))
+        except (ValueError,KeyError,TypeError) as e:raise web.HTTPBadRequest(text=str(e))
+    @routes.post("/api/world/package/import")
+    async def import_package(req):
+        try:return web.json_response(layout_validate(modelstore.import_world(await req.json())))
+        except (ValueError,KeyError,TypeError) as e:raise web.HTTPBadRequest(text=str(e))
     @routes.post("/api/simulation")
     async def simulation(req):
         try:

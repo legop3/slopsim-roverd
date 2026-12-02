@@ -8,7 +8,7 @@ RUN curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot-bu
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY sim.py server.py assets.py render_worker.py navigation.py sensors.py audio.py /app/
+COPY sim.py server.py assets.py render_worker.py navigation.py sensors.py audio.py modelstore.py /app/
 COPY web /app/web
 COPY godot /app/godot
 COPY start.sh /app/start.sh

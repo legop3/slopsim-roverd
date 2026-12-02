@@ -101,6 +101,62 @@ func solid(root: PhysicsBody3D, mesh: MeshInstance3D):
 	root.add_child(mesh)
 	root.add_child(col)
 
+func imported_meshes(node: Node, parent_transform: Transform3D, result: Array):
+	var tr = parent_transform
+	if node is Node3D: tr = parent_transform * node.transform
+	if node is MeshInstance3D and node.mesh != null:
+		result.append([node,tr])
+	for child in node.get_children(): imported_meshes(child,tr,result)
+
+func import_model(root: PhysicsBody3D, path: String, o: Dictionary) -> bool:
+	var doc = GLTFDocument.new()
+	var state = GLTFState.new()
+	if doc.append_from_file(path,state) != OK: return false
+	var model = doc.generate_scene(state)
+	if model == null: return false
+	var meshes: Array = []
+	imported_meshes(model,Transform3D.IDENTITY,meshes)
+	if meshes.is_empty():
+		model.free()
+		return false
+	var bounds = AABB()
+	var first = true
+	for item in meshes:
+		var mesh: MeshInstance3D = item[0]
+		var tr: Transform3D = item[1]
+		var bb = tr * mesh.get_aabb()
+		bounds = bb if first else bounds.merge(bb)
+		first = false
+	var center = bounds.get_center()
+	center.y = bounds.position.y
+	var scale_vector = Vector3(float(o.get("sx",1)),float(o.get("sz",1)),float(o.get("sy",1)))
+	var normalize = Transform3D(Basis.from_scale(scale_vector),-center*scale_vector)
+	for item in meshes:
+		var original: MeshInstance3D = item[0]
+		var tr: Transform3D = normalize * item[1]
+		var visual = MeshInstance3D.new()
+		visual.mesh=original.mesh
+		visual.transform=tr
+		for i in range(original.mesh.get_surface_count()):
+			var mat = original.get_surface_override_material(i)
+			if mat != null: visual.set_surface_override_material(i,mat)
+		root.add_child(visual)
+		var faces = original.mesh.get_faces()
+		for i in range(faces.size()): faces[i]=tr*faces[i]
+		if faces.size()<3: continue
+		var collision = CollisionShape3D.new()
+		if root is RigidBody3D:
+			var shape = ConvexPolygonShape3D.new()
+			shape.points=faces
+			collision.shape=shape
+		else:
+			var shape = ConcavePolygonShape3D.new()
+			shape.set_faces(faces)
+			collision.shape=shape
+		root.add_child(collision)
+	model.free()
+	return true
+
 func rebuild(layout: Dictionary, catalog: Dictionary):
 	layout_data = layout
 	clear(objects)
@@ -131,8 +187,16 @@ func rebuild(layout: Dictionary, catalog: Dictionary):
 			root = StaticBody3D.new()
 		objects.add_child(root)
 		object_nodes.append(root)
+		var physics_material = PhysicsMaterial.new()
+		physics_material.friction = clampf(float(o.get("friction",0.6)),0,1)
+		physics_material.bounce = float(o.get("restitution",0.2))
+		if root is RigidBody3D or root is StaticBody3D: root.physics_material_override=physics_material
 		var asset = o.get("asset","")
-		if catalog.has(asset):
+		if catalog.has(asset) and catalog[asset].has("model"):
+			if not import_model(root,catalog[asset].model,o):
+				push_error("Failed to load imported model: "+asset)
+				solid(root,part({"w":o.w,"d":o.d,"h":o.h,"color":"#ff00ff","z":float(o.h)/2}))
+		elif catalog.has(asset):
 			for component in catalog[asset].parts:
 				var scaled = component.duplicate()
 				for pair in [["x","sx"],["y","sy"],["z","sz"],["w","sx"],["d","sy"],["h","sz"]]:

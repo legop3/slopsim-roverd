@@ -11,11 +11,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY sim.py server.py assets.py render_worker.py navigation.py sensors.py audio.py /app/
 COPY web /app/web
 COPY godot /app/godot
+COPY start.sh /app/start.sh
 COPY --from=frontend /build/node_modules/three /app/web/vendor/three
-RUN useradd -u 10001 -m sim && mkdir /data && chown sim:sim /data
+RUN useradd -u 10001 -m sim && mkdir /data && chown sim:sim /data && chown -R sim:sim /app/godot && chmod 755 /app/start.sh
 USER sim
 ENV DATA_DIR=/data PORT=8080 SLOPSIM_RENDER_PORT=18892
 EXPOSE 8080
 VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3)"
-CMD ["xvfb-run","-a","-s","-screen 0 1280x720x24 +extension GLX","python","-u","server.py"]
+CMD ["sh","/app/start.sh"]

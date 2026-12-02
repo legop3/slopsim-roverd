@@ -8,7 +8,7 @@ var objects: Node3D
 var robots: Node3D
 var camera: Camera3D
 var sun: DirectionalLight3D
-var environment: Environment
+var scene_environment: Environment
 var revision := -1
 var object_nodes: Array[Node3D] = []
 var robot_nodes := {}
@@ -37,13 +37,13 @@ func _ready():
 	sun.shadow_enabled = true
 	scene_root.add_child(sun)
 	var env_node = WorldEnvironment.new()
-	environment = Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("#9aafc3")
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#e4e9f2")
-	environment.ambient_light_energy = 0.45
-	env_node.environment = environment
+	scene_environment = Environment.new()
+	scene_environment.background_mode = Environment.BG_COLOR
+	scene_environment.background_color = Color("#9aafc3")
+	scene_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	scene_environment.ambient_light_color = Color("#e4e9f2")
+	scene_environment.ambient_light_energy = 0.45
+	env_node.environment = scene_environment
 	scene_root.add_child(env_node)
 	var port = int(OS.get_environment("SLOPSIM_RENDER_PORT"))
 	if port == 0: port = 18892
@@ -111,7 +111,7 @@ func rebuild(layout: Dictionary, catalog: Dictionary):
 		objects.add_child(part({"w":0.12,"d":0.12,"h":0.13,"color":"#47b88a","x":d.x-0.22*cos(d.yaw),"y":d.y-0.22*sin(d.yaw),"z":0.065}))
 	var daylight = float(layout.get("daylight",1))
 	sun.light_energy = 0.15 + daylight * 1.25
-	environment.ambient_light_energy = 0.08 + daylight * 0.42
+	scene_environment.ambient_light_energy = 0.08 + daylight * 0.42
 
 func make_robot(d: Dictionary) -> Node3D:
 	var root = Node3D.new()

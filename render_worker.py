@@ -6,6 +6,7 @@ log=logging.getLogger("slopsim.render")
 class Renderer:
     def __init__(self):
         self.proc=None
+        self.xproc=None
         self.reader=None
         self.writer=None
         self.revision=None
@@ -23,10 +24,26 @@ class Renderer:
             except asyncio.TimeoutError:
                 self.proc.kill(); await self.proc.wait()
         self.proc=None
+        if self.xproc and self.xproc.returncode is None:
+            self.xproc.terminate()
+            await self.xproc.wait()
+        self.xproc=None
     async def connect(self):
         if self.writer and not self.writer.is_closing(): return
         await self.close()
-        self.proc=await asyncio.create_subprocess_exec("godot","--path","/app/godot","--rendering-method","gl_compatibility","--audio-driver","Dummy","--disable-vsync")
+        # The API must not depend on xvfb-run succeeding at container entry.
+        display=os.getenv("DISPLAY")
+        if not display:
+            display=":91"
+            self.xproc=await asyncio.create_subprocess_exec("Xvfb",display,"-screen","0","1280x720x24","-nolisten","tcp","-ac")
+            for _ in range(50):
+                if self.xproc.returncode is not None: raise RuntimeError("Xvfb exited during startup")
+                if os.path.exists("/tmp/.X11-unix/X91"): break
+                await asyncio.sleep(.1)
+            else: raise RuntimeError("Xvfb startup timeout")
+        env={**os.environ,"DISPLAY":display}
+        log.info("Starting Godot on display %s",display)
+        self.proc=await asyncio.create_subprocess_exec("godot","--path","/app/godot","--rendering-method","gl_compatibility","--audio-driver","Dummy","--disable-vsync",env=env)
         deadline=time.monotonic()+25
         while time.monotonic()<deadline:
             if self.proc.returncode is not None: raise RuntimeError("Godot exited during startup")

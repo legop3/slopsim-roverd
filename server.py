@@ -194,7 +194,12 @@ class Simulation:
         # Only one pending render is submitted; snapshot after acquiring the lock.
         async with self.render_lock:
             snapshot=(self.revision,self.world.layout,self.world.poses(),{n:dict(config=r.cfg,x=r.x,y=r.y,z=r.z,yaw=r.yaw,orientation=r.orientation,tilt=r.tilt,light=r.light,laser=r.laser,laserHit=getattr(r,'laser_hit',None)) for n,r in self.world.robots.items()})
-            frame=await self.renderer.frame(*snapshot,name)
+            try:
+                frame=await self.renderer.frame(*snapshot,name)
+            except Exception as exc:
+                self.render_backend='Godot error: '+str(exc)
+                log.exception('Camera renderer failed')
+                raise
             self.render_backend='Godot 4 / OpenGL'
             return frame
     async def physics(self):

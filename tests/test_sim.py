@@ -1,0 +1,24 @@
+import sys, unittest
+sys.path.insert(0,"/app")
+from server import Rover, validate
+from sim import World, house
+class Tests(unittest.TestCase):
+    def test_shared_world(self):
+        w=World(house())
+        a=Rover(dict(name="a"),[-2,0,0]); b=Rover(dict(name="b"),[-1,0,0])
+        w.add(a); w.add(b)
+        a.command(dict(type="drive",driveDirect=dict(left=300,right=300)))
+        for _ in range(300): w.step()
+        self.assertGreater(a.x,-2)
+        self.assertLess(a.x,b.x)
+        self.assertEqual(w.frame(a).shape,(360,640,3))
+    def test_protocol(self):
+        r=Rover(dict(name="test"))
+        self.assertEqual(r.hello()["type"],"hello")
+        self.assertEqual(r.state()["state"]["battery"]["percent"],100)
+        r.command(dict(type="headlight",headlight=dict(action="on")))
+        self.assertTrue(r.state()["state"]["headlightOn"])
+        with self.assertRaises(ValueError): r.command(dict(type="raw"))
+    def test_config(self):
+        with self.assertRaises(ValueError): validate(dict(name="../bad"))
+        with self.assertRaises(ValueError): validate(dict(width=321))

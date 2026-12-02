@@ -62,6 +62,9 @@ class Rover:
         self.tilt=0; self.battery=100.; self.connected=False; self.media="stopped"
         self.undock=None; self.results=[]; self.last_tts=""; self.task=None; self.video_task=None
         self.proximity={}; self.cliffs={}; self.bump_left=self.bump_right=False
+        self.temperature=23.0; self.wheel_current=(0.,0.)
+        self.cliff_signals={}; self.wheel_drops={}; self.ir={}
+        self.nav_path=[]; self.nav_tick=0.
         self.enc_left=self.enc_right=self.distance=self.angle=0.
         self.latest_frame=None; self.actual_fps=0.; self.render_ms=0.
         self.speaker=dict(volume=50,sync1=False,sync2=False)

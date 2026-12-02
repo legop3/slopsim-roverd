@@ -15,14 +15,16 @@ class World:
     def apply_layout(self,layout):
         self.layout=layout; self.build()
     def add(self,r):
-        r.spawn_token=getattr(r,"spawn_token",0)+1
+        self.generation_counter=getattr(self,"generation_counter",0)+1
+        r.spawn_token=self.generation_counter
         r.z=.08; r.orientation=[0,0,math.sin(r.yaw/2),math.cos(r.yaw/2)]
         self.robots[r.cfg["name"]]=r
     def remove(self,name): self.robots.pop(name)
     def poses(self): return self._poses
     def reset(self,r):
-        r.spawn_token+=1
-        r.speed=r.turn=0
+        self.generation_counter+=1
+        r.spawn_token=self.generation_counter
+        r.z=.08; r.speed=r.turn=0
     def control(self,dt):
         for r in self.robots.values():
             if r.seeking and not r.undock:

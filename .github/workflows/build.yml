@@ -18,6 +18,8 @@ jobs:
         run: docker build -t slopsim:test .
       - name: Test
         run: docker run --rm -v "$PWD/tests:/tests:ro" slopsim:test python -m unittest discover -s /tests -v
+      - name: Real Godot rover movement and telemetry
+        run: docker run --rm -v "$PWD/tests:/tests:ro" slopsim:test python /tests/runtime.py
       - name: Container startup and Godot render smoke test
         run: |
           docker run -d --name slopsim-smoke -p 127.0.0.1:18080:8080 slopsim:test

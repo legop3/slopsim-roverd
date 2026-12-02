@@ -9,6 +9,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(w.request()["a"]["spawn"],1)
         w.reset(r);self.assertEqual(w.request()["a"]["spawn"],2)
         self.assertEqual(len(w.poses()),len(w.layout["objects"]))
+    def test_first_and_repeated_telemetry(self):
+        w=World(dict(floor="#aaaaaa",objects=[],docks=[]))
+        r=Rover(dict(name="test"));w.add(r)
+        r.command(dict(type="drive",driveDirect=dict(left=200,right=200)))
+        packet=dict(generation=w.generation,poses=[],rovers={"test":dict(spawn=r.spawn_token,x=0,y=0,z=.08,yaw=0,orientation=[0,0,0,1],speed=200,turn=0,wheel_current=[90,90],distance=5,angle=0,enc_left=10,enc_right=10)})
+        for _ in range(100):
+            w.control(.025)
+            w.update(packet)
+            self.assertEqual(r.left,200)
+            self.assertEqual(r.right,200)
+        self.assertGreater(r.temperature,23)
+        self.assertEqual(r.distance,500)
+        self.assertEqual(r.enc_left,1000)
+        self.assertEqual(snapshot(r)["wheelLeftCurrentMa"],90)
     def test_protocol(self):
         r=Rover(dict(name="a"))
         r.command(dict(type="drive",driveDirect=dict(left=200,right=200)))
